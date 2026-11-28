@@ -1,0 +1,9 @@
+const fs=require('fs'),vm=require('vm'),zlib=require('zlib'),assert=require('assert/strict'),Core=require('../dist/core.js');
+(async()=>{
+ const dir=__dirname+'/../dist/',network=require(dir+'data/rail-networks/index.json').regions.flatMap(r=>JSON.parse(zlib.gunzipSync(fs.readFileSync(dir+'data/rail-networks/'+r.file))).elements);let remote=0;const edgeKey=(a,b)=>a.join(',')+'|'+b.join(',');const edges=new Set();for(const w of network)for(let i=1;i<w.geometry.length;i++){const a=[w.geometry[i-1].lat,w.geometry[i-1].lon],b=[w.geometry[i].lat,w.geometry[i].lon];edges.add(edgeKey(a,b));edges.add(edgeKey(b,a))}
+ const ctx={module:{exports:{}},console,Core,Services:{read:async()=>null,write:async()=>{}},RailNetworkCache:{lookup:async()=>network},StationMatch:{context:()=>({label:'国铁'})},RailProviders:{request:async()=>{remote++;throw Error('Remote routing forbidden in feasibility test')}}};vm.createContext(ctx);for(const f of ['via-router','local-router','rail-quality','rail-service'])vm.runInContext(fs.readFileSync(dir+f+'.js','utf8'),ctx);
+ const xy=s=>require(dir+'data/stations/'+s.codePointAt(0)%16+'.json').stations[s][0].slice(0,2);
+ for(const code of ['G7402','G7408']){const data=require('./fixtures/'+code+'-local.json'),points=data.stops.map(s=>xy(s.station_name)),start=performance.now(),route=await ctx.module.exports.route(points,null,null,{timetable:data});const length=route.slice(1).reduce((n,p,i)=>n+Core.km(route[i],p),0);assert(length>data.stops.at(-1).mileage*.9&&length<data.stops.at(-1).mileage*1.1);for(let i=1;i<route.length;i++)assert(edges.has(edgeKey(route[i-1],route[i])),'every segment must be a real OSM edge');console.log(code+': '+length.toFixed(2)+' km, '+Math.round(performance.now()-start)+' ms, '+route.length+' vertices, '+(route.breaks?.length||0)+' breaks');}
+ assert.equal(remote,0);console.log('PASS: complete multi-province journeys without remote routing');
+})().catch(e=>{console.error(e);process.exitCode=1});
+

@@ -69,7 +69,17 @@ function merge(full,leg,station){
 }
 async function route(points,signal,progress,trip={}){
  if(points.length<2)throw Error('至少需要两个铁路站点');
+ delete trip._routeSource;
  const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
+ // Solve platform choices jointly, including genuine reversals, before remote leg requests.
+ if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
+  try{const network=await RailNetworkCache.lookup(points,signal);if(network){
+   progress?.('本地铁路路网：联合匹配全程停站');
+   const segments=await LocalRouter.route(network,null,null,{via:points},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
+   for(let i=0;i<segments.length;i++){const expected=stops?Number(stops[indices[i+1]]?.mileage)-Number(stops[indices[i]]?.mileage):0;RailQuality.assess(segments[i],[points[i],points[i+1]],{expectedKm:expected>0?expected:0});joined=merge(joined,segments[i],points[i])}
+   if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource='本地铁路路网';return joined;}
+  }}catch(e){if(signal?.aborted)throw e}
+ }
  for(let i=1;i<points.length;i++){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
   progress?.('铁路分段寻路 '+i+'/'+(points.length-1));
@@ -80,7 +90,7 @@ async function route(points,signal,progress,trip={}){
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(Core.route(network,approach,pair[1],{snapSlack:.75}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
@@ -117,7 +127,7 @@ async function route(points,signal,progress,trip={}){
      progress?.('自动修复铁路区间 '+i+'：读取现有轨道并在本机寻路');
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
-     const solve=network=>check(Core.route(network,approach,pair[1],{snapSlack:.75}));
+     const solve=network=>check(Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
      const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal):null;
      if(cached)try{leg=solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){

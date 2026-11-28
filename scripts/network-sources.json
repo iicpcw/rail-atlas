@@ -1,0 +1,5 @@
+[
+ {"name":"jiangsu","date":"261127","sha256":"e831e76db61a75ce169667d4c7f3983fff85ad1bdbfb2371983e5ef65c5beab0","bounds":[30.7,116.3,35.2,122.1]},
+ {"name":"zhejiang","date":"261127","sha256":"0fd616f06f04be0d69f0ee941bdea48807f144b4090ecf6fa74a656d88424c37","bounds":[27.0,118.0,31.2,123.0]},
+ {"name":"anhui","date":"261127","sha256":"5cd59bfd31ebd10432e46ce033cc6bc1d0e0623b1202589b0255f3ebf29fd56a","bounds":[29.3,114.8,34.7,119.7]}
+]

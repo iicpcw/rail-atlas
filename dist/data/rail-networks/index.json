@@ -1,1 +1,1 @@
-{"schema": 1, "source": "OpenStreetMap contributors, ODbL", "regions": [{"file": "jiangsu-central.json", "bounds": [32.23, 120.38, 32.66, 120.74]}]}
+{"schema":1,"source":"OpenStreetMap contributors, ODbL","regions":[{"file":"jiangsu-261127.json.gz","bounds":[30.7,116.3,35.2,122.1]},{"file":"zhejiang-261127.json.gz","bounds":[27,118,31.2,123]},{"file":"anhui-261127.json.gz","bounds":[29.3,114.8,34.7,119.7]}]}

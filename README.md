@@ -41,3 +41,9 @@
 修改后运行 `node scripts/build.mjs`，执行 tests 下的 Node 测试及 `node test-generation.cjs`。GitHub Actions 校验并部署 dist。只发布 index.html 引用的版本化 bundle，不发布本地 QA 页面、用户表格或下载临时文件。
 
 生成性能：最多两条独立行程并行处理；同一取消范围内相同 GET 请求合并；经过校验的本地路网优先于远程寻路。公共接口仍按主机排队和限速，403/429 冷却保持有效。
+
+
+### 本地铁路寻路试点
+江苏、浙江、安徽使用 Geofabrik 2026-11-27 OSM 提取包（来源和 SHA-256 见 scripts/network-sources.json），部署时由 scripts/build-networks.cjs 校验并生成约 3 MB 的压缩铁路数据。浏览器按区域下载、持久缓存，在 Web Worker 联合匹配全程停站；原始 OSM 节点 ID 保留跨省连接，站内侧线保留以支持换向，不按坐标接近程度虚构连接。铁路数据遵循 ODbL，署名 OpenStreetMap contributors。
+
+已验证 G7402、G7408 跨省全程，每条路径边均存在于源 OSM 数据，没有远程寻路请求。计算耗时不含首次数据下载、车站和时刻表查询。覆盖外及未通过里程校验的路径继续使用原有自动修复流程；尚未声称覆盖全国或日本。复现：node scripts/build-networks.cjs，然后 node tests/local-networks.cjs。源文件日期固定，更新路网必须更新校验值并重新执行验证。

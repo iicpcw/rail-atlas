@@ -1,0 +1,19 @@
+// Joint station-track selection: carry all reachable platform candidates to the next leg.
+const ViaRouter=(()=>{
+ class Heap{constructor(){this.h=[]}push(v){let h=this.h,i=h.length;h.push(v);while(i){const p=(i-1)>>1;if(h[p][0]<=v[0])break;h[i]=h[p];i=p}h[i]=v}pop(){const h=this.h,r=h[0],v=h.pop();if(h.length){let i=0;while(i*2+1<h.length){let j=i*2+1;if(j+1<h.length&&h[j+1][0]<h[j][0])j++;if(h[j][0]>=v[0])break;h[i]=h[j];i=j}h[i]=v}return r}}
+ function route(elements,stops){
+  const xy=new Map(),graph=new Map();for(const w of elements){if(w.type!=='way'||!w.nodes||!w.geometry)continue;w.nodes.forEach((id,i)=>{const p=w.geometry[i];if(p)xy.set(id,[p.lat,p.lon])});for(let i=1;i<w.nodes.length;i++){const a=w.nodes[i-1],b=w.nodes[i];if(!xy.has(a)||!xy.has(b))continue;const d=Core.km(xy.get(a),xy.get(b));if(!graph.has(a))graph.set(a,new Map());if(!graph.has(b))graph.set(b,new Map());graph.get(a).set(b,d);graph.get(b).set(a,d)}}
+  const groups=stops.map(p=>{const near=[];for(const[id,q]of xy){const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');return new Map(near.filter(x=>x[1]<=near[0][1]+.75))});
+  let starts=new Map([...groups[0]].map(([id,d])=>[id,d*4]));const traces=[];
+  for(let stage=1;stage<groups.length;stage++){
+   const targets=groups[stage],remaining=new Set(targets.keys()),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d,id]);
+   while(heap.h.length){const[d,u]=heap.pop();if(d!==cost.get(u))continue;if(remaining.delete(u)){ends.set(u,d+targets.get(u)*4);if(!remaining.size)break}for(const[v,w]of graph.get(u)||[]){const nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd,v])}}}
+   if(!ends.size)throw Error('本地轨道在相邻停站之间不连通');traces.push(prev);starts=ends;
+  }
+  let end=[...starts].sort((a,b)=>a[1]-b[1])[0][0];const segments=[];
+  for(let stage=traces.length-1;stage>=0;stage--){const ids=[end],prev=traces[stage];while(prev.has(end)){end=prev.get(end);ids.push(end)}segments.unshift(ids.reverse().map(id=>xy.get(id)))}
+  return segments;
+ }
+ return{route};
+})();
+if(typeof module!=='undefined')module.exports=ViaRouter;

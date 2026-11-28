@@ -24,6 +24,14 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - uses: actions/cache@v4
+        id: rail-network
+        with:
+          path: dist/data/rail-networks
+          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/build-networks.cjs') }}
+      - name: Prepare verified offline railway extracts
+        if: steps.rail-network.outputs.cache-hit != 'true'
+        run: node scripts/build-networks.cjs
       - name: Build versioned application bundle
         run: node scripts/build.mjs
       - name: Check JavaScript and route edge cases
@@ -38,6 +46,8 @@ jobs:
           node tests/automatic-repair.cjs
           node tests/station-cache.cjs
           node tests/manual-entry.cjs
+          node tests/local-networks.cjs
+          node tests/local-router.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
           node tests/routing-quality.cjs
