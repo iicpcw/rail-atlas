@@ -7,7 +7,7 @@ const RailNetworkCache=(()=>{
  }
  async function lookup(points,signal,mainline=true){
   try{
-   if(!index)index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});
+   if(!index){try{index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});await Services.write?.('rail-network-index:v1',index)}catch(e){if(signal?.aborted)throw e;index=await Services.read?.('rail-network-index:v1');if(!index)throw e}}
    const inside=(p,r)=>{const[s,w,n,e]=r.bounds;return p[0]>=s&&p[0]<=n&&p[1]>=w&&p[1]<=e};
    const valid=(index.regions||[]).filter(r=>/^[-a-z0-9]+\.json(?:\.gz)?$/.test(r.file)&&r.bounds?.length===4);
    if(!points.every(p=>valid.some(r=>inside(p,r))))return null;

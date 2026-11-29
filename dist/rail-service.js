@@ -77,9 +77,12 @@ async function route(points,signal,progress,trip={}){
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
   try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
    progress?.('本地铁路路网：联合匹配全程停站');
-   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
+   for(const snapSlack of [.75,1.25]){try{
+   if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
+   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators,snapSlack},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
    for(let i=0;i<segments.length;i++){const expected=stops?Number(stops[indices[i+1]]?.mileage)-Number(stops[indices[i]]?.mileage):0;RailQuality.assess(segments[i],[points[i],points[i+1]],{expectedKm:expected>0?expected:0});joined=merge(joined,segments[i],points[i])}
-   if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource='本地铁路路网';return joined;}
+   if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource=snapSlack>.75?'本地铁路路网 · 离线股道修正':'本地铁路路网';return joined;}
+   }catch(e){if(signal?.aborted)throw e}}
   }}catch(e){if(signal?.aborted)throw e}
  }
  for(let i=1;i<points.length;i++){
@@ -129,14 +132,14 @@ async function route(points,signal,progress,trip={}){
      progress?.('自动修复铁路区间 '+i+'：读取现有轨道并在本机寻路');
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
-     const solve=network=>check(Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
+     const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
      const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal,mainline):null;
-     if(cached)try{leg=solve(cached)}catch(e){if(signal?.aborted)throw e}
+     if(cached)try{leg=await solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       const region=[box[0]-(padding-margin),box[1]-(padding-margin),box[2]+padding-margin,box[3]+padding-margin];
       try{progress?.('自动修复铁路区间 '+i+'：'+(padding>.12?'扩大路网范围并重新连接':'匹配站区可连通股道'));
-       const network=await Services.overpass('way["railway"="rail"]["service"!~"^(yard|siding|spur)$"]('+region.join(',')+');out geom;',signal,progress);leg=solve(network);
+       const network=await Services.overpass('way["railway"="rail"]["service"!~"^(yard|siding|spur)$"]('+region.join(',')+');out geom;',signal,progress);leg=await solve(network);
       }catch(e){if(signal?.aborted)throw e;errors.push(e.message);if(/镜像暂不可用/.test(e.message))break}
      }
 

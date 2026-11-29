@@ -63,12 +63,13 @@ if(typeof module!=='undefined')module.exports=StationMatch;
 ;
 // station-cache.js
 const StationCache=(()=>{
+ async function cached(key,signal,loader){const hit=await Services.read?.('station-shard:v1:'+key,365*86400000);if(hit?.schema===1&&hit.stations)return hit;const value=await loader();if(value.schema!==1||!value.stations)throw Error('车站坐标缓存格式无效');await Services.write?.('station-shard:v1:'+key,value);return value}
  const pending=new Map(),remote='https://raw.githubusercontent.com/iicpcw/rail-atlas-data/main/';
  async function lookup(name,signal){const n=String(name).trim().replace(/站$/,'');if(!n)return[];const part=n.codePointAt(0)%16,key='data/stations/'+part+'.json';
-  if(!pending.has(key))pending.set(key,(async()=>{let value;try{value=await Services.json(key,{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;value=await Services.json(remote+key,{signal,timeout:8000})}if(value.schema!==1||!value.stations)throw Error('车站坐标缓存格式无效');return value})().catch(e=>{pending.delete(key);throw e}));
+  if(!pending.has(key))pending.set(key,cached(key,signal,async()=>{let value;try{value=await Services.json(key,{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;value=await Services.json(remote+key,{signal,timeout:8000})}if(value.schema!==1||!value.stations)throw Error('车站坐标缓存格式无效');return value}).catch(e=>{pending.delete(key);throw e}));
   const data=await pending.get(key);return(data.stations[n]||[]).filter(r=>Number.isFinite(r[0])&&Number.isFinite(r[1])&&Math.abs(r[0])<85&&Math.abs(r[1])<180).map(r=>({name:n,xy:r.slice(0,2),operator:'中国国家铁路',tags:{name:n,railway:'station',train:'yes'},stationId:r[2]}));
  }
- async function lookupJapan(name,signal){const n=String(name).trim().replace(/駅$/,'');if(!n)return[];const key='data/stations-japan/'+(n.codePointAt(0)%16)+'.json';if(!pending.has(key))pending.set(key,Services.json(key,{signal,timeout:8000}).catch(e=>{pending.delete(key);throw e}));const data=await pending.get(key);return(data.stations?.[n]||[]).filter(r=>Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)).map(r=>({name:r.name,xy:[r.latitude,r.longitude],operator:[r.operator,r['operator:en'],r.network].filter(Boolean).join(' / '),tags:r,osmId:r.osm_id}))}
+ async function lookupJapan(name,signal){const n=String(name).trim().replace(/駅$/,'');if(!n)return[];const key='data/stations-japan/'+(n.codePointAt(0)%16)+'.json';if(!pending.has(key))pending.set(key,cached(key,signal,()=>Services.json(key,{signal,timeout:8000})).catch(e=>{pending.delete(key);throw e}));const data=await pending.get(key);return(data.stations?.[n]||[]).filter(r=>Number.isFinite(r.latitude)&&Number.isFinite(r.longitude)).map(r=>({name:r.name,xy:[r.latitude,r.longitude],operator:[r.operator,r['operator:en'],r.network].filter(Boolean).join(' / '),tags:r,osmId:r.osm_id}))}
  return{lookup,lookupJapan};
 })();
 if(typeof module!=='undefined')module.exports=StationCache;
@@ -145,7 +146,7 @@ const RailNetworkCache=(()=>{
  }
  async function lookup(points,signal,mainline=true){
   try{
-   if(!index)index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});
+   if(!index){try{index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});await Services.write?.('rail-network-index:v1',index)}catch(e){if(signal?.aborted)throw e;index=await Services.read?.('rail-network-index:v1');if(!index)throw e}}
    const inside=(p,r)=>{const[s,w,n,e]=r.bounds;return p[0]>=s&&p[0]<=n&&p[1]>=w&&p[1]<=e};
    const valid=(index.regions||[]).filter(r=>/^[-a-z0-9]+\.json(?:\.gz)?$/.test(r.file)&&r.bounds?.length===4);
    if(!points.every(p=>valid.some(r=>inside(p,r))))return null;
@@ -169,7 +170,7 @@ const ViaRouter=(()=>{
  class Heap{constructor(){this.h=[]}push(v){let h=this.h,i=h.length;h.push(v);while(i){const p=(i-1)>>1;if(h[p][0]<=v[0])break;h[i]=h[p];i=p}h[i]=v}pop(){const h=this.h,r=h[0],v=h.pop();if(h.length){let i=0;while(i*2+1<h.length){let j=i*2+1;if(j+1<h.length&&h[j+1][0]<h[j][0])j++;if(h[j][0]>=v[0])break;h[i]=h[j];i=j}h[i]=v}return r}}
  function route(elements,stops,options={}){
   const xy=new Map(),graph=new Map(),operators=new Map();for(const w of elements){if(w.type!=='way'||!w.nodes||!w.geometry)continue;w.nodes.forEach((id,i)=>{const p=w.geometry[i];if(p){xy.set(id,[p.lat,p.lon]);if(w.tags?.operator){if(!operators.has(id))operators.set(id,new Set());operators.get(id).add(w.tags.operator)}}});for(let i=1;i<w.nodes.length;i++){const a=w.nodes[i-1],b=w.nodes[i];if(!xy.has(a)||!xy.has(b))continue;const d=Core.km(xy.get(a),xy.get(b));if(!graph.has(a))graph.set(a,new Map());if(!graph.has(b))graph.set(b,new Map());graph.get(a).set(b,d);graph.get(b).set(a,d)}}
-  const groups=stops.map((p,stationIndex)=>{const near=[];for(const[id,q]of xy){const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+.75),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
+  const groups=stops.map((p,stationIndex)=>{const near=[];for(const[id,q]of xy){const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+Math.min(1.25,options.snapSlack??.75)),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
   let starts=new Map([...groups[0]].map(([id,d])=>[id,d*4]));const traces=[];
   for(let stage=1;stage<groups.length;stage++){
    const targets=groups[stage],remaining=new Set(targets.keys()),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d,id]);
@@ -187,16 +188,16 @@ if(typeof module!=='undefined')module.exports=ViaRouter;
 ;
 // local-router.js
 const LocalRouter=(()=>{
- let worker,next=0;const jobs=new Map(),networks=new WeakMap();let networkId=0;
- function reset(error){worker?.terminate();worker=null;for(const j of jobs.values()){j.cleanup();j.reject(error)}jobs.clear()}
- async function route(network,a,b,options={},signal){
-  if(signal?.aborted)throw Error('已停止');
-  if(typeof Worker==='undefined')return options.via?ViaRouter.route(network,options.via,options):Core.route(network,a,b,options);
-  if(!worker){worker=new Worker(new URL('rail-worker.js?v=20261129-north-honshu',document.baseURI));worker.onerror=()=>reset(Error('本地寻路线程异常'));worker.onmessage=({data})=>{const j=jobs.get(data.id);if(!j)return;jobs.delete(data.id);j.cleanup();if(data.error)j.reject(Error(data.error));else{data.path.nodeIds=data.nodeIds;j.resolve(data.path)}}}
-  let key=networks.get(network);if(!key){key=++networkId;networks.set(network,key)}
-  // A fresh worker needs its graph again; network identity remains stable across legs.
-  if(!worker.loaded)worker.loaded=new Set();const elements=worker.loaded.has(key)?undefined:network;worker.loaded.add(key);
-  return new Promise((resolve,reject)=>{const id=++next,abort=()=>reset(Error('已停止')),timer=setTimeout(()=>reset(Error('本地路网计算超时')),30000),cleanup=()=>{clearTimeout(timer);signal?.removeEventListener('abort',abort)};jobs.set(id,{resolve,reject,cleanup});signal?.addEventListener('abort',abort,{once:true});worker.postMessage({id,key,elements,a,b,options})});
+ const slots=[],queue=[],networks=new WeakMap();let next=0,networkId=0;
+ const limit=typeof navigator!=='undefined'&&navigator.hardwareConcurrency<=2?1:2;
+ function finish(slot,error,data){const job=slot.job;if(!job)return;slot.job=null;job.cleanup();if(error)job.reject(error);else{data.path.nodeIds=data.nodeIds;job.resolve(data.path)}pump()}
+ function pump(){while(queue.length){let slot=slots.find(s=>!s.job);if(!slot){if(slots.length>=limit)return;slot={worker:null,job:null,loaded:new Set()};slots.push(slot)}const job=queue.shift();if(job.signal?.aborted){job.cleanup();job.reject(Error('已停止'));continue}slot.job=job;job.slot=slot;
+  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261130-offline',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
+  job.timer=setTimeout(()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地路网计算超时'))},30000);
+  const elements=slot.loaded.has(job.key)?undefined:job.network;slot.loaded.add(job.key);try{slot.worker.postMessage({id:job.id,key:job.key,elements,a:job.a,b:job.b,options:job.options})}catch(e){slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,e)}
+ }}
+ async function route(network,a,b,options={},signal){if(signal?.aborted)throw Error('已停止');if(typeof Worker==='undefined')return options.via?ViaRouter.route(network,options.via,options):Core.route(network,a,b,options);let key=networks.get(network);if(!key){key=++networkId;networks.set(network,key)}
+  return new Promise((resolve,reject)=>{const job={id:++next,key,network,a,b,options,signal,resolve,reject,timer:null,slot:null};const abort=()=>{if(job.slot?.job===job){const s=job.slot;s.worker?.terminate();s.worker=null;s.loaded.clear();finish(s,Error('已停止'))}else{const i=queue.indexOf(job);if(i>=0){queue.splice(i,1);job.cleanup();reject(Error('已停止'))}}};job.cleanup=()=>{clearTimeout(job.timer);signal?.removeEventListener('abort',abort)};signal?.addEventListener('abort',abort,{once:true});queue.push(job);pump()});
  }
  return{route};
 })();
@@ -309,9 +310,12 @@ async function route(points,signal,progress,trip={}){
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
   try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
    progress?.('本地铁路路网：联合匹配全程停站');
-   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
+   for(const snapSlack of [.75,1.25]){try{
+   if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
+   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators,snapSlack},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
    for(let i=0;i<segments.length;i++){const expected=stops?Number(stops[indices[i+1]]?.mileage)-Number(stops[indices[i]]?.mileage):0;RailQuality.assess(segments[i],[points[i],points[i+1]],{expectedKm:expected>0?expected:0});joined=merge(joined,segments[i],points[i])}
-   if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource='本地铁路路网';return joined;}
+   if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource=snapSlack>.75?'本地铁路路网 · 离线股道修正':'本地铁路路网';return joined;}
+   }catch(e){if(signal?.aborted)throw e}}
   }}catch(e){if(signal?.aborted)throw e}
  }
  for(let i=1;i<points.length;i++){
@@ -361,14 +365,14 @@ async function route(points,signal,progress,trip={}){
      progress?.('自动修复铁路区间 '+i+'：读取现有轨道并在本机寻路');
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
-     const solve=network=>check(Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
+     const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
      const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal,mainline):null;
-     if(cached)try{leg=solve(cached)}catch(e){if(signal?.aborted)throw e}
+     if(cached)try{leg=await solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       const region=[box[0]-(padding-margin),box[1]-(padding-margin),box[2]+padding-margin,box[3]+padding-margin];
       try{progress?.('自动修复铁路区间 '+i+'：'+(padding>.12?'扩大路网范围并重新连接':'匹配站区可连通股道'));
-       const network=await Services.overpass('way["railway"="rail"]["service"!~"^(yard|siding|spur)$"]('+region.join(',')+');out geom;',signal,progress);leg=solve(network);
+       const network=await Services.overpass('way["railway"="rail"]["service"!~"^(yard|siding|spur)$"]('+region.join(',')+');out geom;',signal,progress);leg=await solve(network);
       }catch(e){if(signal?.aborted)throw e;errors.push(e.message);if(/镜像暂不可用/.test(e.message))break}
      }
 
@@ -633,7 +637,7 @@ async function railway(a,b,exactStart=false,startNodeId=null,trip=null,network=n
 async function generate(t){delete t.path;const invalid=TripCalendar.validate(t);if(invalid.length)throw Error(invalid.join('；'));delete t._lastPoint;t.error='';t.candidates=null;delete t.path;if(!t.from||!t.to)throw Error('缺少出发地或到达地');if(t.from===t.to&&!t.via.trim())throw Error('起终点相同，请提供环线途经站；航空起终机场不能相同');let names=[t.from,...(t.mode==='rail'?t.via.split(/[;；]/).map(s=>s.trim()).filter(Boolean):[]),t.to];t.routingNote='';t.timetable=null;t.routeBasis='OSM 网络推算';if(t.mode==='rail'){if(t.via.trim())t.routeBasis='人工途经站约束 + OSM';else if($('routing').value==='timetable'&&TripCalendar.kind(t)==='china'){try{tell('查询历史停站：'+(t.raw['班次']||'未填车次'));t.timetable=await Timetable.lookup(t,{signal:controller?.signal});names=t.timetable.names;t.routeBasis='历史停站约束 + OSM（参考）'}catch(e){t.routingNote='未使用时刻表：'+e.message}finally{}}if(cancel)throw Error('已停止')}const routeKey='route:v9:'+($('routing').value==='overpass'?'overpass:':'brouter:')+JSON.stringify({names,operator:StationMatch.context(t).label,overrides:t.overrides||{},version:t.timetable?.version||'',train:t.timetable?.train||''});if(t.mode==='rail'){const saved=t._forceRegenerate?null:await Services.read(routeKey,30*86400000);if(saved){t.path=saved.path;t.nodeIds=saved.nodeIds;t.routeBasis=saved.routeBasis||t.routeBasis;t.status='已生成 · 复用缓存铁路轨迹';return}}const points=await locateMany(names,t);if(t.mode==='air'){if(Core.km(points[0],points.at(-1))<.001)throw Error('出发与到达机场坐标相同，无法生成航线');t.path=Core.ellipse(points[0],points.at(-1))}else if($('routing').value!=='overpass'){t.path=await RailService.route(points,controller?.signal,tell,t);delete t.nodeIds;t.routeBasis+=' · '+(t._routeSource||'铁路分段寻路');await Services.write(routeKey,{path:t.path,routeBasis:t.routeBasis})}else{let full=[],nodeIds=[];const shared=points.length>2&&Math.max(...points.map(p=>Core.km(points[0],p)))<100?await railNetwork(points,t):null;for(let i=1;i<points.length;i++){let leg=await railway(i===1?points[0]:full.at(-1),points[i],i>1,nodeIds.at(-1),t,shared);if(i>1&&leg.nodeIds?.[0]!==nodeIds.at(-1))throw Error('途经站轨道节点不连续，无法生成完整线路');full.push(...(i===1?leg:leg.slice(1)));nodeIds.push(...(i===1?leg.nodeIds:leg.nodeIds.slice(1)))}if(full.length<2)throw Error('无法得到有效轨迹，请核对起终站或途经站');t.path=full;t.nodeIds=nodeIds;await Services.write(routeKey,{path:full,nodeIds})}t.status=t.mode==='air'?'已生成 · 机场间椭圆弧线':'已拟合 · '+t.routeBasis;}
 async function run(targets,{retry=false}={}){
  if(busy)return;busy=true;cancel=false;controller=new AbortController();$('stop').hidden=false;for(const id of ['file','sheet','routing'])$(id).disabled=true;
- try{render();let painted=Date.now();const update=()=>{if(Date.now()-painted>150){render();painted=Date.now()}};
+ try{render();let painted=Date.now();const update=()=>{if(Date.now()-painted>500){render();painted=Date.now()}};
  const queue=[...targets].sort((a,b)=>(a.mode==='air'?0:1)-(b.mode==='air'?0:1));let next=0,finished=0;
  async function worker(){while(next<queue.length&&!cancel){const t=queue[next++];t.generationAttempted=true;t._forceRegenerate=retry;t.error='';t.status=retry?'正在重新生成…':'正在匹配…';tell('已处理 '+finished+' / '+targets.length+' · '+t.from+' → '+t.to);update();try{await generate(t)}catch(e){t.error=cancel?'已停止':e.message;if(e.candidates)t.candidates={name:e.station,items:e.candidates}}finally{delete t._forceRegenerate}finished++;update();if(!cancel)await new Promise(r=>setTimeout(r,0))}}
  await Promise.all(Array.from({length:Math.min(2,queue.length)},()=>worker()));

@@ -1,5 +1,7 @@
 # 行程地图
 
+本地修正更新：缓存路网匹配失败时扩大站区股道候选范围，并保留真实轨道拓扑与里程校验。车站分片及路网目录持久缓存；最多两个后台线程并行计算，低核心设备使用一个。生成过程合并刷新，减少界面卡顿。页面、底图、未缓存时刻表仍可能需要联网。
+
 页面：https://iicpcw.github.io/rail-atlas/
 代码：https://github.com/iicpcw/rail-atlas
 公共数据：https://github.com/iicpcw/rail-atlas-data

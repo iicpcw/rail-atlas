@@ -1,0 +1,12 @@
+const fs=require('fs'),vm=require('vm'),assert=require('assert/strict'),Core=require('../dist/core.js');const base=__dirname+'/../dist/';
+const way=(id,nodes,coords)=>({type:'way',id,nodes,geometry:coords.map(([lat,lon])=>({lat,lon})),tags:{railway:'rail'}});
+(async()=>{
+ const a=[30,120],b=[30,120.1],network=[way(1,[1,2],[a,[30,120.001]]),way(2,[3,4],[b,[30,120.099]]),way(3,[5,6,7],[[30.008,120],[30.008,120.05],[30.008,120.1]])];let remote=0;
+ const c={module:{exports:{}},Core,Services:{read:async()=>null,write:async()=>{}},StationMatch:{context:()=>({label:'国铁'})},RailNetworkCache:{lookup:async()=>network},RailProviders:{request:async()=>{remote++;throw Error('External repair forbidden')}}};vm.createContext(c);for(const f of ['via-router','local-router','rail-quality','rail-service'])vm.runInContext(fs.readFileSync(base+f+'.js','utf8'),c);
+ const t={},route=await c.module.exports.route([a,b],null,null,t);assert.equal(remote,0);assert(t._routeSource.includes('离线股道修正'));assert(route.every(p=>p[0]===30.008),'all points remain on actual cached rail');
+ const saved=new Map();let offline=false,requests=0;const services={read:async k=>saved.get(k),write:async(k,v)=>saved.set(k,v),json:async url=>{requests++;if(offline)throw Error('Offline');return JSON.parse(fs.readFileSync(base+url))}};
+ const create=()=>{const s={module:{exports:{}},Services:services,Response,DecompressionStream,AbortController,setTimeout,clearTimeout,fetch:async url=>{if(offline)throw Error('Offline');return new Response(fs.readFileSync(base+url))}};vm.createContext(s);for(const f of ['station-cache','rail-network-cache'])vm.runInContext(fs.readFileSync(base+f+'.js','utf8'),s);return s};
+ let s=create();assert((await vm.runInContext("StationCache.lookup('长沙南')",s)).length);assert((await vm.runInContext("StationCache.lookupJapan('新宿')",s)).length);assert((await s.module.exports.lookup([[28.147,113.065],[22.989,113.269]],null)).length);
+ offline=true;s=create();const before=requests;assert((await vm.runInContext("StationCache.lookup('长沙南')",s)).length);assert((await vm.runInContext("StationCache.lookupJapan('新宿')",s)).length);assert.equal(requests,before,'station shards survive a reload without HTTP');assert((await s.module.exports.lookup([[28.147,113.065],[22.989,113.269]],null)).length,'network index and geometry survive offline reload');
+ console.log('PASS: wider cached track recovery with zero remote repair; station and network caches survive offline module reload');
+})().catch(e=>{console.error(e);process.exitCode=1});

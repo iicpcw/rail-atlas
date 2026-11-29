@@ -57,6 +57,8 @@ jobs:
           node tests/central-networks.cjs
           node tests/share-summary.cjs
           node tests/local-router.cjs
+          node tests/offline-repair.cjs
+          node tests/worker-pool.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
           node tests/retry-failed.cjs
