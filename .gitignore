@@ -3,3 +3,7 @@ node_modules/
 .env*
 *.xlsx
 *.xls
+
+.network-downloads/
+.release-pages/
+release-assets/

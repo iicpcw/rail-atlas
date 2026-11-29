@@ -27,10 +27,15 @@ jobs:
       - uses: actions/cache@v4
         id: rail-network
         with:
-          path: dist/data/rail-networks
-          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/build-networks.cjs') }}
+          path: |
+            dist/data/rail-networks
+            dist/data/stations-japan
+          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs') }}
+          restore-keys: rail-network-
       - name: Prepare verified offline railway extracts
         if: steps.rail-network.outputs.cache-hit != 'true'
+        env:
+          REUSE_LOCAL_NETWORKS: 1
         run: node scripts/build-networks.cjs
       - name: Build versioned application bundle
         run: node scripts/build.mjs
@@ -48,9 +53,11 @@ jobs:
           node tests/manual-entry.cjs
           node tests/local-networks.cjs
           node tests/expanded-networks.cjs
+          node tests/north-japan-networks.cjs
           node tests/local-router.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
+          node tests/retry-failed.cjs
           node tests/routing-quality.cjs
           node tests/rail-service.cjs
           node tests/calendar.cjs

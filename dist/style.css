@@ -17,3 +17,5 @@ body{height:100dvh;overflow:hidden}aside{width:370px;padding:18px 16px 12px;over
 .legend i.air{height:2px;background:#e6bf00;opacity:.55;box-shadow:none}
 
 .manual-add{width:100%;margin-top:8px}.manual-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}.manual-grid label{min-width:0}.manual-grid input{min-width:0}.manual-actions{display:flex;gap:10px;flex-wrap:wrap}@media(max-width:420px){.manual-grid{grid-template-columns:1fr}}
+
+.workbar #retryFailed{grid-column:1/-1;color:#8a432b;border-color:#dfb9a9;background:#fff8f3}.workbar #retryFailed[hidden]{display:none}

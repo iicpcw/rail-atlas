@@ -108,5 +108,135 @@
       20.5,
       111.1
     ]
+  },
+  {
+    "name": "beijing",
+    "country": "china",
+    "date": "261127",
+    "sha256": "ec8a20d1c5851f419d8449f97f2616f9e0f37de7fa9f7e3d7c8ca0e1e6bdbd73",
+    "bounds": [
+      39.3,
+      115.3,
+      41.1,
+      117.6
+    ],
+    "url": "https://download.geofabrik.de/asia/china/beijing/beijing-261127.osm.pbf"
+  },
+  {
+    "name": "tianjin",
+    "country": "china",
+    "date": "261127",
+    "sha256": "30cefea4cd239b5c1ab705612c9a9433501412e12ebd7927f2b08378c5d15042",
+    "bounds": [
+      38.5,
+      116.6,
+      40.3,
+      118.1
+    ],
+    "url": "https://download.geofabrik.de/asia/china/tianjin/tianjin-261127.osm.pbf"
+  },
+  {
+    "name": "hebei",
+    "country": "china",
+    "date": "261127",
+    "sha256": "99b4fdd0e58498506a8388a4929ad0fbd77ccb0dd96c32a4d971425570314bca",
+    "bounds": [
+      36.0,
+      113.4,
+      42.7,
+      119.9
+    ],
+    "url": "https://download.geofabrik.de/asia/china/hebei/hebei-261127.osm.pbf"
+  },
+  {
+    "name": "shanxi",
+    "country": "china",
+    "date": "261127",
+    "sha256": "0347b3d4779043ee107a9854794e7e60c3b556c5e7b407d2cfb5ee9c9fc3f13f",
+    "bounds": [
+      34.5,
+      110.1,
+      40.8,
+      114.6
+    ],
+    "url": "https://download.geofabrik.de/asia/china/shanxi/shanxi-261127.osm.pbf"
+  },
+  {
+    "name": "inner-mongolia",
+    "country": "china",
+    "date": "261127",
+    "sha256": "2b7ba10768eaf5362d311d43f4413f082a6666f4c76bf4539be7a47a6264cf01",
+    "bounds": [
+      37.4,
+      97.0,
+      53.4,
+      126.1
+    ],
+    "url": "https://download.geofabrik.de/asia/china/inner-mongolia/inner-mongolia-261127.osm.pbf"
+  },
+  {
+    "name": "tohoku",
+    "country": "japan",
+    "date": "261127",
+    "sha256": "a02bb7d163327a085d8868c2d112de69baf6a49f92af3befb1f0a28b247ce8e6",
+    "bounds": [
+      36.7,
+      138.9,
+      41.7,
+      142.2
+    ],
+    "url": "https://download.geofabrik.de/asia/japan/tohoku/tohoku-261127.osm.pbf"
+  },
+  {
+    "name": "kanto",
+    "country": "japan",
+    "date": "261127",
+    "sha256": "7a098b5bab90b48552bd768b125971298eced83b9047bba6cdc6a0000d3b9542",
+    "bounds": [
+      34.8,
+      138.3,
+      37.2,
+      141.0
+    ],
+    "url": "https://download.geofabrik.de/asia/japan/kanto/kanto-261127.osm.pbf"
+  },
+  {
+    "name": "chubu",
+    "country": "japan",
+    "date": "261127",
+    "sha256": "9c33f04406c8ef5a28c80765f987fb7db1b5eeb26b20bf4c3a021210704c30e0",
+    "bounds": [
+      33.5,
+      135.4,
+      38.7,
+      140.0
+    ],
+    "url": "https://download.geofabrik.de/asia/japan/chubu/chubu-261127.osm.pbf"
+  },
+  {
+    "name": "kansai",
+    "country": "japan",
+    "date": "261127",
+    "sha256": "5c06cda4639f107db54910411a3bc112ea50e7e2a037a5d7d172892333048dfe",
+    "bounds": [
+      33.3,
+      134.2,
+      36.0,
+      137.0
+    ],
+    "url": "https://download.geofabrik.de/asia/japan/kansai/kansai-261127.osm.pbf"
+  },
+  {
+    "name": "chugoku",
+    "country": "japan",
+    "date": "261127",
+    "sha256": "f922b8efc52d1036e361a1d4a90d78e51216ee90605ecbdabd38187b46eafca9",
+    "bounds": [
+      33.7,
+      130.7,
+      35.7,
+      134.8
+    ],
+    "url": "https://download.geofabrik.de/asia/japan/chugoku/chugoku-261127.osm.pbf"
   }
 ]

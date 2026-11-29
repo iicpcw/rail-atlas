@@ -12,19 +12,16 @@ if(/JRE|JR East|東日本旅客|东日本旅客/i.test(carrier)||/^(新桥|新�
 if(/国铁|國鐵|铁路局|铁路集团|局集团|China Railway/i.test(carrier)||/嘉兴南|上海南/.test(pair)||/^[GDKTZYCSP]\d/i.test(t.raw?.['班次']||''))return{label:'国铁',operator:/中国铁路|中國鐵路|国铁|國鐵|China Railway|铁路局|局集团|铁路集团/i,center:/嘉兴南|上海南/.test(pair)?[31,121]:null};return{label:carrier,operator:null,center:null}}
 function rank(candidates,name,t){const ctx=context(t),anchor=t?._lastPoint||ctx.center;function score(c){return(ctx.operator?.test(c.operator)?1000:0)+(c.name===(aliases[name]||name)?100:0)-(anchor?Core.km(c.xy,anchor):0)}return [...candidates].sort((a,b)=>score(b)-score(a))}
 function joint(groups,trip){
- const ctx=context(trip);let best=null;
- // Resolve a consistent pair/network rather than greedily picking each closest namesake.
- for(const first of groups[0])for(const last of groups.at(-1)){
-  const op=c=>String(c.tags?.['operator:wikidata']||c.tags?.operator||c.operator||'').split(';')[0].trim();
-  const common=op(first)&&op(first)===op(last),subway=c=>c.tags?.subway==='yes'||c.tags?.station==='subway';
-  const distance=Core.km(first.xy,last.xy),explicit=ctx.operator;
-  let score=distance+(subway(first)?4:0)+(subway(last)?4:0)-(common?40:0);
-  if(explicit)score+=(explicit.test(first.operator)?0:10000)+(explicit.test(last.operator)?0:10000);
-  if(ctx.center)score+=Core.km(first.xy,ctx.center)+Core.km(last.xy,ctx.center);
-  if(!best||score<best.score)best={score,first,last,operator:common?op(first):null};
+ const ctx=context(trip),op=c=>String(c.tags?.['operator:wikidata']||c.tags?.operator||c.operator||'').split(';')[0].trim();
+ const metro=c=>c.tags?.subway==='yes'||c.tags?.station==='subway';
+ const nodeCost=(c,i)=>(metro(c)?4:0)+(ctx.operator&&!ctx.operator.test(c.operator)?10000:0)+(ctx.center&&(i===0||i===groups.length-1)?Core.km(c.xy,ctx.center):0);
+ // Match every stop together, so a namesake metro station cannot slip into a mainline trip.
+ let costs=groups[0].map(c=>nodeCost(c,0));const previous=[];
+ for(let i=1;i<groups.length;i++){
+  const parents=[],next=groups[i].map((candidate,j)=>{let best=Infinity,parent=0;groups[i-1].forEach((before,k)=>{const a=op(before),b=op(candidate),same=a&&a===b;const score=costs[k]+Core.km(before.xy,candidate.xy)+(same?-40:a&&b?20:0)+nodeCost(candidate,i);if(score<best){best=score;parent=k}});parents[j]=parent;return best});previous.push(parents);costs=next;
  }
- const selected=groups.map((g,i)=>i===0?best.first:i===groups.length-1?best.last:rank(g,'',{...trip,_lastPoint:best.first.xy}).sort((a,b)=>Number(!!best.operator&&!(String(a.tags?.['operator:wikidata']||a.tags?.operator||a.operator).split(';')[0]===best.operator))-Number(!!best.operator&&!(String(b.tags?.['operator:wikidata']||b.tags?.operator||b.operator).split(';')[0]===best.operator)))[0]);
- return selected;
+ let index=costs.indexOf(Math.min(...costs));const chosen=[groups.at(-1)[index]];for(let i=groups.length-2;i>=0;i--){index=previous[i][index];chosen.unshift(groups[i][index])}return chosen;
 }
+
 return{aliases,context,rank,names,learn,same,joint};})();
 if(typeof module!=='undefined')module.exports=StationMatch;

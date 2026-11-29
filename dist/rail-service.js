@@ -10,7 +10,8 @@ function candidates(data,name){
  }).filter(r=>r.xy.every(Number.isFinite)&&Math.abs(r.xy[0])<=85&&Math.abs(r.xy[1])<=180);
 }
 async function station(name,signal,useLocal=false){
- if(useLocal&&typeof StationCache!=='undefined'){try{const cached=await StationCache.lookup(name,signal);if(cached.length)return cached}catch(e){if(signal?.aborted)throw e}}
+ if(useLocal==='japan'&&typeof StationCache!=='undefined'){try{const cached=await StationCache.lookupJapan(StationMatch.aliases[name]||name,signal);if(cached.length){cached.forEach(c=>StationMatch.learn(c.tags));return cached}}catch(e){if(signal?.aborted)throw e}}
+ if(useLocal===true&&typeof StationCache!=='undefined'){try{const cached=await StationCache.lookup(name,signal);if(cached.length)return cached}catch(e){if(signal?.aborted)throw e}}
  const query=StationMatch.aliases[name]||name,key='orm-station:v3:'+query,hit=await Services.read(key,30*86400000);
  if(hit){hit.forEach(c=>StationMatch.learn(c.tags));return hit}
  if(Date.now()<stationBlockedUntil)throw Error('铁路车站索引暂时限流，请稍后再试');
@@ -24,14 +25,15 @@ async function locate(names,trip,signal,progress){
  const groups=[],indices=[];
  for(let i=0;i<names.length;i++){
   const name=names[i];if(signal?.aborted)throw Error('已停止');progress?.('铁路站点索引：'+name);
-  try{groups.push(trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'));indices.push(i)}
+  try{groups.push(trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false));indices.push(i)}
   catch(e){if(e.stationMissing&&trip.timetable&&i>0&&i<names.length-1)continue;throw e}
  }
  if(groups.length<2)throw Error('有效铁路站点不足');
  const chosen=StationMatch.joint(groups,trip);
  trip._routeStopIndices=indices;
- trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.station!=='subway'&&!/地下鉄|地铁|Metro|Subway/i.test(c.operator));
- trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy}));
+ trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.light_rail!=='yes'&&c.tags?.monorail!=='yes'&&c.tags?.tram!=='yes'&&!/^(subway|light_rail|monorail|tram)$/.test(c.tags?.station||'')&&!/地下鉄|地铁|モノレール|ゆりかもめ|Metro|Subway|Monorail/i.test(c.operator));
+ trip._localOperators=((typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label))?chosen.map(c=>c.tags?.operator||c.operator):undefined;
+ trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy,operator:c.tags?.operator||c.operator}));
  return chosen.map(c=>c.xy);
 }
 function validate(data,points,mainline=false){
@@ -73,9 +75,9 @@ async function route(points,signal,progress,trip={}){
  const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
-  try{const network=await RailNetworkCache.lookup(points,signal);if(network){
+  try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
    progress?.('本地铁路路网：联合匹配全程停站');
-   const segments=await LocalRouter.route(network,null,null,{via:points},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
+   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
    for(let i=0;i<segments.length;i++){const expected=stops?Number(stops[indices[i+1]]?.mileage)-Number(stops[indices[i]]?.mileage):0;RailQuality.assess(segments[i],[points[i],points[i+1]],{expectedKm:expected>0?expected:0});joined=merge(joined,segments[i],points[i])}
    if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource='本地铁路路网';return joined;}
   }}catch(e){if(signal?.aborted)throw e}
@@ -84,13 +86,13 @@ async function route(points,signal,progress,trip={}){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
   progress?.('铁路分段寻路 '+i+'/'+(points.length-1));
   const start=full.length?full.at(-1):points[i-1],pair=[start,points[i]],key='rail-leg:v5:'+mainline+':'+JSON.stringify(pair);
-  let leg=await Services.read(key,30*86400000);
+  let leg=trip._forceRegenerate?null:await Services.read(key,30*86400000);
   const stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n),expected=stops?Number(stops[indices[i]]?.mileage)-Number(stops[indices[i-1]]?.mileage):0;
   const check=(path)=>{RailQuality.assess(path,pair,{expectedKm:expected>0?expected:0});merge(full,path,points[i-1]);return path};
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
@@ -128,7 +130,7 @@ async function route(points,signal,progress,trip={}){
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
      const solve=network=>check(Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
-     const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal):null;
+     const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal,mainline):null;
      if(cached)try{leg=solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');

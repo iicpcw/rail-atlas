@@ -1,0 +1,30 @@
+name: Publish Release
+on:
+  workflow_dispatch:
+    inputs:
+      pages_run:
+        description: Successful Pages workflow run ID for this commit
+        required: true
+permissions:
+  contents: write
+  actions: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verify deployed commit and download its verified artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PAGES_RUN: ${{ inputs.pages_run }}
+        run: |
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN" --jq .head_sha)" = "$GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN" --jq .conclusion)" = success
+          gh run download "$PAGES_RUN" -n github-pages -D .release-pages
+          tar -xf .release-pages/artifact.tar -C dist
+      - name: Package source, local app and railway data
+        run: python scripts/package-release.py
+      - name: Publish 1.0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create v1.0 release-assets/*.zip --target "$GITHUB_SHA" --title "1.0" --notes-file RELEASE-1.0.md

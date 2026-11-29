@@ -5,18 +5,18 @@ const RailNetworkCache=(()=>{
   let data;if(r.file.endsWith('.gz')){const control=new AbortController(),abort=()=>control.abort(),timer=setTimeout(abort,20000);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();try{const response=await fetch('data/rail-networks/'+r.file,{signal:control.signal});if(!response.ok)throw Error('铁路数据下载 HTTP '+response.status);data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}else data=await Services.json('data/rail-networks/'+r.file,{signal,timeout:10000});
   if(!Array.isArray(data.elements))throw Error('铁路路网格式无效');await Services.write?.(key,data);return data;
  }
- async function lookup(points,signal){
+ async function lookup(points,signal,mainline=true){
   try{
    if(!index)index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});
    const inside=(p,r)=>{const[s,w,n,e]=r.bounds;return p[0]>=s&&p[0]<=n&&p[1]>=w&&p[1]<=e};
    const valid=(index.regions||[]).filter(r=>/^[-a-z0-9]+\.json(?:\.gz)?$/.test(r.file)&&r.bounds?.length===4);
    if(!points.every(p=>valid.some(r=>inside(p,r))))return null;
    const south=Math.min(...points.map(p=>p[0]))-.25,north=Math.max(...points.map(p=>p[0]))+.25,west=Math.min(...points.map(p=>p[1]))-.25,east=Math.max(...points.map(p=>p[1]))+.25;
-   const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=selected.map(r=>r.file).join('|');
+   const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=mainline+':'+selected.map(r=>r.file).join('|');
    if(combined.has(key))return combined.get(key);
    const all=[];for(const r of selected){if(!regions.has(r.file)){let job=inflight.get(r.file);if(!job||job.signal!==signal){job={signal,promise:load(r,signal)};inflight.set(r.file,job)}try{regions.set(r.file,await job.promise)}finally{if(inflight.get(r.file)===job)inflight.delete(r.file)}}all.push(...regions.get(r.file).elements)}
    // Shared OSM node IDs connect adjoining extracts; never join by coordinate proximity.
-   const seen=new Set(),elements=all.filter(w=>{const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);return elements;
+   const seen=new Set(),elements=all.filter(w=>{if(mainline&&w.tags?.railway&&w.tags.railway!=='rail')return false;const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);return elements;
   }catch(e){if(signal?.aborted)throw e}
   return null;
  }
