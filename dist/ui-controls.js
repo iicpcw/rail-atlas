@@ -8,7 +8,7 @@ let shareURL=null;
 $('share').onclick=async()=>{
  if(busy)return tell('请等待生成完成再分享');
  $('share').disabled=true;
- try{const blob=await ShareImage.create(collection(),MapPresentation.stops(visible()),{onProgress:tell});if(shareURL)URL.revokeObjectURL(shareURL);shareURL=URL.createObjectURL(blob);modal('<h2>分享行程图片</h2><p>图片仅包含当前显示的轨迹，在本机生成。</p><img class="share-preview" src="'+shareURL+'" alt="行程地图分享大图"><p><a class="primary share-download" download="行程地图.png" href="'+shareURL+'">下载 PNG 大图</a></p><button id="nativeShare">系统分享</button>');$('nativeShare').onclick=async()=>{const file=new File([blob],'行程地图.png',{type:'image/png'});if(!navigator.canShare?.({files:[file]}))return tell('此浏览器不支持系统分享，请下载 PNG 后分享');try{await navigator.share({files:[file],title:'行程地图'})}catch(e){if(e.name!=='AbortError')tell('分享失败：'+e.message)}};tell('分享图片已生成')}
+ try{const blob=await ShareImage.create(collection(),MapPresentation.stops(visible()),{onProgress:tell,rows:visible()});if(shareURL)URL.revokeObjectURL(shareURL);shareURL=URL.createObjectURL(blob);modal('<h2>分享行程图片</h2><p>图片仅统计当前显示且已生成的行程；里程优先采用表格数据，缺失时按铁路轨迹或机场间距离估算。</p><img class="share-preview" src="'+shareURL+'" alt="行程地图分享大图"><p><a class="primary share-download" download="行程地图.png" href="'+shareURL+'">下载 PNG 大图</a></p><button id="nativeShare">系统分享</button>');$('nativeShare').onclick=async()=>{const file=new File([blob],'行程地图.png',{type:'image/png'});if(!navigator.canShare?.({files:[file]}))return tell('此浏览器不支持系统分享，请下载 PNG 后分享');try{await navigator.share({files:[file],title:'行程地图'})}catch(e){if(e.name!=='AbortError')tell('分享失败：'+e.message)}};tell('分享图片已生成')}
  catch(e){tell(e.message)}finally{$('share').disabled=false}
 };
 // Do not count localhost development or send itinerary data to analytics.

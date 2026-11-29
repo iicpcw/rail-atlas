@@ -54,6 +54,8 @@ jobs:
           node tests/local-networks.cjs
           node tests/expanded-networks.cjs
           node tests/north-japan-networks.cjs
+          node tests/central-networks.cjs
+          node tests/share-summary.cjs
           node tests/local-router.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
