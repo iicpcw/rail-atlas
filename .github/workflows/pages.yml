@@ -47,6 +47,7 @@ jobs:
           node tests/station-cache.cjs
           node tests/manual-entry.cjs
           node tests/local-networks.cjs
+          node tests/expanded-networks.cjs
           node tests/local-router.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs

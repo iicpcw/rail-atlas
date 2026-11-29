@@ -1,5 +1,112 @@
 [
- {"name":"jiangsu","date":"261127","sha256":"e831e76db61a75ce169667d4c7f3983fff85ad1bdbfb2371983e5ef65c5beab0","bounds":[30.7,116.3,35.2,122.1]},
- {"name":"zhejiang","date":"261127","sha256":"0fd616f06f04be0d69f0ee941bdea48807f144b4090ecf6fa74a656d88424c37","bounds":[27.0,118.0,31.2,123.0]},
- {"name":"anhui","date":"261127","sha256":"5cd59bfd31ebd10432e46ce033cc6bc1d0e0623b1202589b0255f3ebf29fd56a","bounds":[29.3,114.8,34.7,119.7]}
+  {
+    "name": "jiangsu",
+    "date": "261127",
+    "sha256": "e831e76db61a75ce169667d4c7f3983fff85ad1bdbfb2371983e5ef65c5beab0",
+    "bounds": [
+      30.7,
+      116.3,
+      35.2,
+      122.1
+    ]
+  },
+  {
+    "name": "zhejiang",
+    "date": "261127",
+    "sha256": "0fd616f06f04be0d69f0ee941bdea48807f144b4090ecf6fa74a656d88424c37",
+    "bounds": [
+      27.0,
+      118.0,
+      31.2,
+      123.0
+    ]
+  },
+  {
+    "name": "anhui",
+    "date": "261127",
+    "sha256": "5cd59bfd31ebd10432e46ce033cc6bc1d0e0623b1202589b0255f3ebf29fd56a",
+    "bounds": [
+      29.3,
+      114.8,
+      34.7,
+      119.7
+    ]
+  },
+  {
+    "name": "shanghai",
+    "date": "261127",
+    "sha256": "b20eb02ab0f660e626c9fccfcb58a732c5875e5d7bae91ca7b5461643968ac03",
+    "bounds": [
+      30.6,
+      120.8,
+      31.9,
+      122.1
+    ]
+  },
+  {
+    "name": "shandong",
+    "date": "261127",
+    "sha256": "e3dfd2b7ce33e62aa9922cceb7a768f6f2d4d9800b961df93e0924af54c4557c",
+    "bounds": [
+      34.3,
+      114.7,
+      38.5,
+      122.8
+    ]
+  },
+  {
+    "name": "fujian",
+    "date": "261127",
+    "sha256": "a898d22a9b5dd9f7fd1a733b0b4d8e53ec934697e1abd2be542b6466132ec55e",
+    "bounds": [
+      23.4,
+      115.8,
+      28.4,
+      120.6
+    ]
+  },
+  {
+    "name": "jiangxi",
+    "date": "261127",
+    "sha256": "33a6971e67942474746c8860d798e5977d83dc03c1fc858a1d5a345eec6f075d",
+    "bounds": [
+      24.4,
+      113.5,
+      30.2,
+      118.5
+    ]
+  },
+  {
+    "name": "guangdong",
+    "date": "261127",
+    "sha256": "5643c1e25e22bb5bb4ad6a846bf3f163fe507d4a1bd228a2a2eaf460fd4e6b0c",
+    "bounds": [
+      20.0,
+      109.3,
+      25.6,
+      117.7
+    ]
+  },
+  {
+    "name": "guangxi",
+    "date": "261127",
+    "sha256": "96e88fcdfcad20bb73c2e07a2bc16f3aa8d9128fc18fcd3e2236ef2dc8debd05",
+    "bounds": [
+      20.8,
+      104.3,
+      26.5,
+      112.2
+    ]
+  },
+  {
+    "name": "hainan",
+    "date": "261127",
+    "sha256": "068a0adfdd9c36ba9bf18ade322a086a3eb98867245b17be452e5d9ced3feb04",
+    "bounds": [
+      18.0,
+      108.3,
+      20.5,
+      111.1
+    ]
+  }
 ]

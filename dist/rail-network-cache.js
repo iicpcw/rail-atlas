@@ -1,8 +1,8 @@
 const RailNetworkCache=(()=>{
- let index;const regions=new Map(),combined=new Map();
+ let index;const regions=new Map(),combined=new Map(),inflight=new Map();
  async function load(r,signal){
   const key='rail-network:'+r.file,hit=await Services.read?.(key,365*86400000);if(hit?.elements)return hit;
-  let data;if(r.file.endsWith('.gz')){const response=await fetch('data/rail-networks/'+r.file,{signal});if(!response.ok)throw Error('铁路数据下载 HTTP '+response.status);data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()}else data=await Services.json('data/rail-networks/'+r.file,{signal,timeout:10000});
+  let data;if(r.file.endsWith('.gz')){const control=new AbortController(),abort=()=>control.abort(),timer=setTimeout(abort,20000);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();try{const response=await fetch('data/rail-networks/'+r.file,{signal:control.signal});if(!response.ok)throw Error('铁路数据下载 HTTP '+response.status);data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}else data=await Services.json('data/rail-networks/'+r.file,{signal,timeout:10000});
   if(!Array.isArray(data.elements))throw Error('铁路路网格式无效');await Services.write?.(key,data);return data;
  }
  async function lookup(points,signal){
@@ -14,7 +14,7 @@ const RailNetworkCache=(()=>{
    const south=Math.min(...points.map(p=>p[0]))-.25,north=Math.max(...points.map(p=>p[0]))+.25,west=Math.min(...points.map(p=>p[1]))-.25,east=Math.max(...points.map(p=>p[1]))+.25;
    const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=selected.map(r=>r.file).join('|');
    if(combined.has(key))return combined.get(key);
-   const all=[];for(const r of selected){if(!regions.has(r.file))regions.set(r.file,await load(r,signal));all.push(...regions.get(r.file).elements)}
+   const all=[];for(const r of selected){if(!regions.has(r.file)){let job=inflight.get(r.file);if(!job||job.signal!==signal){job={signal,promise:load(r,signal)};inflight.set(r.file,job)}try{regions.set(r.file,await job.promise)}finally{if(inflight.get(r.file)===job)inflight.delete(r.file)}}all.push(...regions.get(r.file).elements)}
    // Shared OSM node IDs connect adjoining extracts; never join by coordinate proximity.
    const seen=new Set(),elements=all.filter(w=>{const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);return elements;
   }catch(e){if(signal?.aborted)throw e}
