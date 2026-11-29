@@ -5,12 +5,18 @@ on:
       pages_run:
         description: Successful Pages workflow run ID for this commit
         required: true
+      version:
+        description: Release version
+        required: true
+        default: '1.1'
 permissions:
   contents: write
   actions: read
 jobs:
   release:
     runs-on: ubuntu-latest
+    env:
+      RELEASE_VERSION: ${{ inputs.version }}
     steps:
       - uses: actions/checkout@v4
       - name: Verify deployed commit and download its verified artifact
@@ -23,8 +29,8 @@ jobs:
           gh run download "$PAGES_RUN" -n github-pages -D .release-pages
           tar -xf .release-pages/artifact.tar -C dist
       - name: Package source, local app and railway data
-        run: python scripts/package-release.py
-      - name: Publish 1.0
+        run: python scripts/package-release.py "$RELEASE_VERSION"
+      - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create v1.0 release-assets/*.zip --target "$GITHUB_SHA" --title "1.0" --notes-file RELEASE-1.0.md
+        run: gh release create "v$RELEASE_VERSION" "release-assets/rail-atlas-$RELEASE_VERSION.zip" "release-assets/rail-atlas-$RELEASE_VERSION-source.zip" "release-assets/rail-atlas-$RELEASE_VERSION-rail-data.zip" --target "$GITHUB_SHA" --title "$RELEASE_VERSION" --notes-file "RELEASE-$RELEASE_VERSION.md"
