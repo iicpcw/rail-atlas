@@ -60,6 +60,8 @@ jobs:
           node tests/offline-repair.cjs
           node tests/worker-pool.cjs
           node tests/memory-bounds.cjs
+          node tests/router-speed.cjs
+          node tests/repair-latency.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
           node tests/retry-failed.cjs
@@ -89,4 +91,6 @@ jobs:
       - name: Deploy
         id: deployment
         uses: actions/deploy-pages@v4
+
+
 

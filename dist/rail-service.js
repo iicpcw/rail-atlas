@@ -73,6 +73,14 @@ async function route(points,signal,progress,trip={}){
  if(points.length<2)throw Error('至少需要两个铁路站点');
  delete trip._routeSource;
  const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
+ // A failed provider pair must not be retried for every shifted endpoint.
+ const requests=new Map();let unavailable=null;
+ async function requestRail(query,repair=true){
+  if(signal?.aborted)throw Error('已停止');if(unavailable)throw unavailable;
+  const id=JSON.stringify(query);if(requests.has(id))return requests.get(id);
+  const job=RailProviders.request(query,mainline,signal,{timeout:repair?12000:20000});requests.set(id,job);
+  try{return await job}catch(e){if(e.blocked||e.status===403||e.status===429||/服务暂不可用/.test(e.message))unavailable=e;throw e}
+ }
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
   try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
@@ -95,17 +103,17 @@ async function route(points,signal,progress,trip={}){
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
    // Retry bounded alternatives for every problematic interval, not train-specific exceptions.
-   for(let attempt=0;attempt<4&&!leg;attempt++){
+   for(let attempt=0;attempt<2&&!leg;attempt++){
     if(signal?.aborted)throw Error('已停止');
-    const reverse=attempt===1||attempt===2,query=reverse?[pair[1],pair[0]]:pair;
-    if(attempt)progress?.('自动修复铁路区间 '+i+'：重新匹配股道 '+attempt+'/3');
+    const reverse=attempt===1,query=reverse?[pair[1],pair[0]]:pair;
+    if(attempt)progress?.('自动修复铁路区间 '+i+'：重新匹配股道 '+attempt+'/1');
     try{
-     const {data}=await RailProviders.request(query,mainline,signal);
+     const {data}=await requestRail(query,attempt>0);
      let candidate=validate(data,query,mainline);
      if(mainline){const rows=data.features.find(f=>f.geometry?.type==='LineString').properties.messages,n=rows[0].indexOf('WayTags');if(rows.slice(1).some(r=>!/(?:^|\s)railway=rail(?:\s|$)/.test(r[n])))throw Error('干线铁路结果混入其他轨道，未采用')}
      if(reverse)candidate.reverse();
@@ -120,7 +128,7 @@ async function route(points,signal,progress,trip={}){
     const corridor=[points[Math.max(0,i-2)],points[Math.min(points.length-1,i+1)]];
     try{
      progress?.('自动修复铁路区间 '+i+'：跨相邻站校验线路');
-     const {data}=await RailProviders.request(corridor,mainline,signal),path=validate(data,corridor,mainline);
+     const {data}=await requestRail(corridor),path=validate(data,corridor,mainline);
      const a=RailQuality.nearest(path,pair[0]),b=RailQuality.nearest(path,pair[1]);
      if(a&&b&&a.distance<.35&&b.distance<.35&&a.index<=b.index){
       const candidate=[a.point,...path.slice(a.index,b.index),b.point];leg=check(candidate);
@@ -133,8 +141,6 @@ async function route(points,signal,progress,trip={}){
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
      const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
-     const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal,mainline):null;
-     if(cached)try{leg=await solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       const region=[box[0]-(padding-margin),box[1]-(padding-margin),box[2]+padding-margin,box[3]+padding-margin];
@@ -145,21 +151,21 @@ async function route(points,signal,progress,trip={}){
 
     }catch(e){if(signal?.aborted)throw e;errors.push(e.message)}
    }
-   if(!leg&&!signal?.aborted){
+   if(!leg&&!unavailable&&!signal?.aborted){
     for(const endpoint of [0,1]){
      for(const offset of [[.001,0],[-.001,0],[0,.0012],[0,-.0012]]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       try{
        progress?.('自动修复铁路区间 '+i+'：搜索车站邻近股道');
        const query=pair.map(p=>p.slice());query[endpoint]=query[endpoint].map((n,k)=>n+offset[k]);
-       const {data}=await RailProviders.request(query,mainline,signal);
+       const {data}=await requestRail(query);
        let candidate=validate(data,pair,mainline);
        candidate=RailQuality.trimArrivalLoop(candidate,pair[1]).path;
        candidate=RailQuality.trimArrivalLoop(candidate.slice().reverse(),pair[0]).path.slice().reverse();
        leg=check(candidate);
       }catch(e){if(signal?.aborted)throw e;errors.push(e.message);if(e.status===403||e.status===429||/服务暂不可用/.test(e.message))break}
      }
-     if(leg)break;
+     if(leg||unavailable)break;
     }
    }
    if(!leg)throw Error('自动修复未成功（已尝试 '+errors.length+' 次）：'+errors.at(-1));

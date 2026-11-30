@@ -169,13 +169,20 @@ if(typeof module!=='undefined')module.exports=RailNetworkCache;
 // Joint station-track selection: carry all reachable platform candidates to the next leg.
 const ViaRouter=(()=>{
  class Heap{constructor(){this.h=[]}push(v){let h=this.h,i=h.length;h.push(v);while(i){const p=(i-1)>>1;if(h[p][0]<=v[0])break;h[i]=h[p];i=p}h[i]=v}pop(){const h=this.h,r=h[0],v=h.pop();if(h.length){let i=0;while(i*2+1<h.length){let j=i*2+1;if(j+1<h.length&&h[j+1][0]<h[j][0])j++;if(h[j][0]>=v[0])break;h[i]=h[j];i=j}h[i]=v}return r}}
- function route(elements,stops,options={}){
+ const prepared=new WeakMap();
+ function prepare(elements){
+  if(prepared.has(elements))return prepared.get(elements);
   const xy=new Map(),graph=new Map(),operators=new Map();for(const w of elements){if(w.type!=='way'||!w.nodes||!w.geometry)continue;w.nodes.forEach((id,i)=>{const p=w.geometry[i];if(p){xy.set(id,[p.lat,p.lon]);if(w.tags?.operator){if(!operators.has(id))operators.set(id,new Set());operators.get(id).add(w.tags.operator)}}});for(let i=1;i<w.nodes.length;i++){const a=w.nodes[i-1],b=w.nodes[i];if(!xy.has(a)||!xy.has(b))continue;const d=Core.km(xy.get(a),xy.get(b));if(!graph.has(a))graph.set(a,new Map());if(!graph.has(b))graph.set(b,new Map());graph.get(a).set(b,d);graph.get(b).set(a,d)}}
-  const groups=stops.map((p,stationIndex)=>{const near=[];for(const[id,q]of xy){const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+Math.min(1.25,options.snapSlack??.75)),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
+  const component=new Map();let number=0;for(const id of graph.keys()){if(component.has(id))continue;const stack=[id];component.set(id,++number);while(stack.length){const u=stack.pop();for(const v of graph.get(u).keys())if(!component.has(v)){component.set(v,number);stack.push(v)}}}
+  const value={xy,graph,operators,component};prepared.set(elements,value);return value;
+ }
+ function route(elements,stops,options={}){
+  const {xy,graph,operators,component}=prepare(elements);
+  const groups=stops.map((p,stationIndex)=>{const near=[];for(const[id,q]of xy){if(Math.abs(p[0]-q[0])>1.5/110)continue;const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+Math.min(1.25,options.snapSlack??.75)),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
   let starts=new Map([...groups[0]].map(([id,d])=>[id,d*4]));const traces=[];
   for(let stage=1;stage<groups.length;stage++){
-   const targets=groups[stage],remaining=new Set(targets.keys()),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d,id]);
-   while(heap.h.length){const[d,u]=heap.pop();if(d!==cost.get(u))continue;if(remaining.delete(u)){ends.set(u,d+targets.get(u)*4);if(!remaining.size)break}for(const[v,w]of graph.get(u)||[]){const nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd,v])}}}
+   const targets=groups[stage],reachable=new Set([...starts.keys()].map(id=>component.get(id))),remaining=new Set([...targets.keys()].filter(id=>reachable.has(component.get(id)))),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d,id]);
+   while(remaining.size&&heap.h.length){const[d,u]=heap.pop();if(d!==cost.get(u))continue;if(remaining.delete(u)){ends.set(u,d+targets.get(u)*4);if(!remaining.size)break}for(const[v,w]of graph.get(u)||[]){const nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd,v])}}}
    if(!ends.size)throw Error('本地轨道在相邻停站之间不连通');const trace=new Map();for(const target of ends.keys()){let node=target;while(prev.has(node)&&!trace.has(node)){const parent=prev.get(node);trace.set(node,parent);node=parent}}traces.push(trace);starts=ends;
   }
   let end=[...starts].sort((a,b)=>a[1]-b[1])[0][0];const segments=[];
@@ -192,8 +199,8 @@ const LocalRouter=(()=>{
  const slots=[],queue=[],networks=new WeakMap();let next=0,networkId=0;
  const limit=typeof navigator!=='undefined'&&(navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4)?1:2;
  function finish(slot,error,data){const job=slot.job;if(!job)return;slot.job=null;job.cleanup();if(error)job.reject(error);else{data.path.nodeIds=data.nodeIds;job.resolve(data.path)}pump()}
- function pump(){while(queue.length){let slot=slots.find(s=>!s.job);if(!slot){if(slots.length>=limit)return;slot={worker:null,job:null,loaded:new Set()};slots.push(slot)}const job=queue.shift();if(job.signal?.aborted){job.cleanup();job.reject(Error('已停止'));continue}slot.job=job;job.slot=slot;
-  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261130-memory',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
+ function pump(){while(queue.length){let slot=slots.find(s=>!s.job&&s.loaded.has(queue[0].key))||slots.find(s=>!s.job);if(!slot){if(slots.length>=limit)return;slot={worker:null,job:null,loaded:new Set()};slots.push(slot)}const job=queue.shift();if(job.signal?.aborted){job.cleanup();job.reject(Error('已停止'));continue}slot.job=job;job.slot=slot;
+  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261130-speed',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
   job.timer=setTimeout(()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地路网计算超时'))},30000);
   const elements=slot.loaded.has(job.key)?undefined:job.network;slot.loaded.clear();slot.loaded.add(job.key);try{slot.worker.postMessage({id:job.id,key:job.key,elements,a:job.a,b:job.b,options:job.options})}catch(e){slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,e)}
  }}
@@ -211,13 +218,13 @@ const RailProviders=(()=>{
 const providers=[{id:'primary',url:'https://brouter.de/brouter',profile:'custom_1795737045785'},{id:'bikerouter',url:'https://bikerouter.de/brouter-engine/brouter',profile:'custom_1795757041317'}];
 const rules='---context:global\nassign continueStraight false\nassign downhillcost 0\nassign uphillcost 0\n---context:way\nassign turncost 0\nassign initialcost 0\nassign costfactor switch railway=rail 1 100000\n---context:node\nassign initialcost 0\n';
 let cursor=0;
-async function request(points,mainline,signal){
+async function request(points,mainline,signal,{timeout=45000}={}){
  const order=providers.map((_,i)=>providers[(cursor+i)%providers.length]);cursor=(cursor+1)%providers.length;
  const errors=[];
  for(const p of order){
   if(signal?.aborted)throw Error('已停止');
   let profile=mainline?(await Services.read('rail-profile:v2:'+p.id)||p.profile):'rail';
-  const fetchRoute=()=>Services.json(p.url+'?'+new URLSearchParams({lonlats:points.map(q=>q[1]+','+q[0]).join('|'),profile,alternativeidx:'0',format:'geojson'}),{signal,timeout:45000});
+  const fetchRoute=()=>Services.json(p.url+'?'+new URLSearchParams({lonlats:points.map(q=>q[1]+','+q[0]).join('|'),profile,alternativeidx:'0',format:'geojson'}),{signal,timeout});
   try{let data;try{data=await fetchRoute()}catch(e){
    if(mainline&&[400,404,500].includes(e.status)&&/profile.*(not found|does not exist|unknown)|FileNotFound/i.test(e.detail||'')){
     const r=await Services.json(p.url+'/profile',{signal,method:'POST',headers:{'Content-Type':'text/plain'},body:rules,timeout:12000});
@@ -308,6 +315,14 @@ async function route(points,signal,progress,trip={}){
  if(points.length<2)throw Error('至少需要两个铁路站点');
  delete trip._routeSource;
  const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
+ // A failed provider pair must not be retried for every shifted endpoint.
+ const requests=new Map();let unavailable=null;
+ async function requestRail(query,repair=true){
+  if(signal?.aborted)throw Error('已停止');if(unavailable)throw unavailable;
+  const id=JSON.stringify(query);if(requests.has(id))return requests.get(id);
+  const job=RailProviders.request(query,mainline,signal,{timeout:repair?12000:20000});requests.set(id,job);
+  try{return await job}catch(e){if(e.blocked||e.status===403||e.status===429||/服务暂不可用/.test(e.message))unavailable=e;throw e}
+ }
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
   try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
@@ -330,17 +345,17 @@ async function route(points,signal,progress,trip={}){
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
    // Retry bounded alternatives for every problematic interval, not train-specific exceptions.
-   for(let attempt=0;attempt<4&&!leg;attempt++){
+   for(let attempt=0;attempt<2&&!leg;attempt++){
     if(signal?.aborted)throw Error('已停止');
-    const reverse=attempt===1||attempt===2,query=reverse?[pair[1],pair[0]]:pair;
-    if(attempt)progress?.('自动修复铁路区间 '+i+'：重新匹配股道 '+attempt+'/3');
+    const reverse=attempt===1,query=reverse?[pair[1],pair[0]]:pair;
+    if(attempt)progress?.('自动修复铁路区间 '+i+'：重新匹配股道 '+attempt+'/1');
     try{
-     const {data}=await RailProviders.request(query,mainline,signal);
+     const {data}=await requestRail(query,attempt>0);
      let candidate=validate(data,query,mainline);
      if(mainline){const rows=data.features.find(f=>f.geometry?.type==='LineString').properties.messages,n=rows[0].indexOf('WayTags');if(rows.slice(1).some(r=>!/(?:^|\s)railway=rail(?:\s|$)/.test(r[n])))throw Error('干线铁路结果混入其他轨道，未采用')}
      if(reverse)candidate.reverse();
@@ -355,7 +370,7 @@ async function route(points,signal,progress,trip={}){
     const corridor=[points[Math.max(0,i-2)],points[Math.min(points.length-1,i+1)]];
     try{
      progress?.('自动修复铁路区间 '+i+'：跨相邻站校验线路');
-     const {data}=await RailProviders.request(corridor,mainline,signal),path=validate(data,corridor,mainline);
+     const {data}=await requestRail(corridor),path=validate(data,corridor,mainline);
      const a=RailQuality.nearest(path,pair[0]),b=RailQuality.nearest(path,pair[1]);
      if(a&&b&&a.distance<.35&&b.distance<.35&&a.index<=b.index){
       const candidate=[a.point,...path.slice(a.index,b.index),b.point];leg=check(candidate);
@@ -368,8 +383,6 @@ async function route(points,signal,progress,trip={}){
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
      const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
-     const cached=typeof RailNetworkCache!=='undefined'?await RailNetworkCache.lookup(pair,signal,mainline):null;
-     if(cached)try{leg=await solve(cached)}catch(e){if(signal?.aborted)throw e}
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       const region=[box[0]-(padding-margin),box[1]-(padding-margin),box[2]+padding-margin,box[3]+padding-margin];
@@ -380,21 +393,21 @@ async function route(points,signal,progress,trip={}){
 
     }catch(e){if(signal?.aborted)throw e;errors.push(e.message)}
    }
-   if(!leg&&!signal?.aborted){
+   if(!leg&&!unavailable&&!signal?.aborted){
     for(const endpoint of [0,1]){
      for(const offset of [[.001,0],[-.001,0],[0,.0012],[0,-.0012]]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       try{
        progress?.('自动修复铁路区间 '+i+'：搜索车站邻近股道');
        const query=pair.map(p=>p.slice());query[endpoint]=query[endpoint].map((n,k)=>n+offset[k]);
-       const {data}=await RailProviders.request(query,mainline,signal);
+       const {data}=await requestRail(query);
        let candidate=validate(data,pair,mainline);
        candidate=RailQuality.trimArrivalLoop(candidate,pair[1]).path;
        candidate=RailQuality.trimArrivalLoop(candidate.slice().reverse(),pair[0]).path.slice().reverse();
        leg=check(candidate);
       }catch(e){if(signal?.aborted)throw e;errors.push(e.message);if(e.status===403||e.status===429||/服务暂不可用/.test(e.message))break}
      }
-     if(leg)break;
+     if(leg||unavailable)break;
     }
    }
    if(!leg)throw Error('自动修复未成功（已尝试 '+errors.length+' 次）：'+errors.at(-1));
