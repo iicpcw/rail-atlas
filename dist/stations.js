@@ -1,5 +1,5 @@
 const StationMatch=(()=>{
-const aliases={'新桥':'新橋','东京':'東京','惠比寿':'恵比寿','成田机场':'成田空港','京成上野':'京成上野'};
+const aliases={'四条河原町':'京都河原町','新桥':'新橋','东京':'東京','惠比寿':'恵比寿','成田机场':'成田空港','京成上野':'京成上野'};
 const identities=new Map();
 const normalize=s=>String(s||'').trim().replace(/(站|駅)$/,'');
 function names(tags){return [...new Set(Object.entries(tags).filter(([k])=>/^(?:(?:old_|alt_|official_|short_|former_)?name)(?::|$)|^uic_name$/.test(k)).flatMap(([,v])=>String(v||'').split(';')).map(normalize).filter(Boolean))]}
@@ -14,7 +14,13 @@ function rank(candidates,name,t){const ctx=context(t),anchor=t?._lastPoint||ctx.
 function joint(groups,trip){
  const ctx=context(trip),op=c=>String(c.tags?.['operator:wikidata']||c.tags?.operator||c.operator||'').split(';')[0].trim();
  const metro=c=>c.tags?.subway==='yes'||c.tags?.station==='subway';
- const nodeCost=(c,i)=>(metro(c)?4:0)+(ctx.operator&&!ctx.operator.test(c.operator)?10000:0)+(ctx.center&&(i===0||i===groups.length-1)?Core.km(c.xy,ctx.center):0);
+ const family=c=>/旅客鉄道|\bJR\b|Japan Railway/i.test(op(c))?'JR':op(c);
+ const families=groups.map(g=>new Set(g.map(family).filter(Boolean)));
+ let preferred=[...families[0]].filter(f=>families.every(s=>s.has(f)));
+ // Missing OSM operator tags are not evidence for a nearby private railway.
+ if(!preferred.length&&families.some(s=>s.has('JR'))&&groups.every(g=>g.some(c=>!family(c)||family(c)==='JR')))preferred=['JR'];
+ const highSpeed=c=>/新幹線|Shinkansen/i.test(c.tags?.network||'');const allHighSpeed=groups.every(g=>g.some(highSpeed));
+ const nodeCost=(c,i)=>(!allHighSpeed&&highSpeed(c)?20:0)+(metro(c)?4:0)+(preferred.length&&family(c)&&!preferred.includes(family(c))?80:0)+(ctx.operator&&!ctx.operator.test(c.operator)?10000:0)+(ctx.center&&(i===0||i===groups.length-1)?Core.km(c.xy,ctx.center):0);
  // Match every stop together, so a namesake metro station cannot slip into a mainline trip.
  let costs=groups[0].map(c=>nodeCost(c,0));const previous=[];
  for(let i=1;i<groups.length;i++){
