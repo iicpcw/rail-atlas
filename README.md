@@ -66,3 +66,5 @@ Release 附带本地运行包、包含已构建数据的源码包和独立铁路
 新增湖南、湖北、河南的本地铁路路网，覆盖范围增至23个区域。使用与1.0相同日期的OSM提取包，保留原始节点连接湘粤、鄂湘、豫鄂、豫冀跨省线路。tests/central-networks.cjs验证长沙南—广州南／深圳北及带途经站的路线，测试禁止外部寻路请求。已发布的v1.0保留原版本，本次扩展包含在Release 1.1、main分支及在线页面。
 
 分享图片显示当前可见且已生成行程的时间范围（含跨日到达）、铁路与航空段数、总里程。缺少日期的行程单独注明；里程优先使用表内正数里程，缺失时铁路按轨迹长度、航班按机场间大圆距离估算并注明估算段数。
+
+Batch generation bounds in-memory regional and worker network caches, releases idle workers after completion, and keeps only reachable candidate traces between timetable stops. Low-memory devices use one generation worker. Large batches refresh previews at five-second intervals; final results remain complete.

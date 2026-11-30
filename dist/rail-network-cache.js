@@ -13,13 +13,14 @@ const RailNetworkCache=(()=>{
    if(!points.every(p=>valid.some(r=>inside(p,r))))return null;
    const south=Math.min(...points.map(p=>p[0]))-.25,north=Math.max(...points.map(p=>p[0]))+.25,west=Math.min(...points.map(p=>p[1]))-.25,east=Math.max(...points.map(p=>p[1]))+.25;
    const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=mainline+':'+selected.map(r=>r.file).join('|');
-   if(combined.has(key))return combined.get(key);
-   const all=[];for(const r of selected){if(!regions.has(r.file)){let job=inflight.get(r.file);if(!job||job.signal!==signal){job={signal,promise:load(r,signal)};inflight.set(r.file,job)}try{regions.set(r.file,await job.promise)}finally{if(inflight.get(r.file)===job)inflight.delete(r.file)}}all.push(...regions.get(r.file).elements)}
+   if(combined.has(key)){const hit=combined.get(key);combined.delete(key);combined.set(key,hit);return hit;}
+   const all=[];for(const r of selected){if(!regions.has(r.file)){let job=inflight.get(r.file);if(!job||job.signal!==signal){job={signal,promise:load(r,signal)};inflight.set(r.file,job)}try{regions.set(r.file,await job.promise)}finally{if(inflight.get(r.file)===job)inflight.delete(r.file)}}for(const element of regions.get(r.file).elements)all.push(element);const recent=regions.get(r.file);regions.delete(r.file);regions.set(r.file,recent);while(regions.size>4)regions.delete(regions.keys().next().value)}
    // Shared OSM node IDs connect adjoining extracts; never join by coordinate proximity.
-   const seen=new Set(),elements=all.filter(w=>{if(mainline&&w.tags?.railway&&w.tags.railway!=='rail')return false;const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);return elements;
+   const seen=new Set(),elements=all.filter(w=>{if(mainline&&w.tags?.railway&&w.tags.railway!=='rail')return false;const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);while(combined.size>2)combined.delete(combined.keys().next().value);return elements;
   }catch(e){if(signal?.aborted)throw e}
   return null;
  }
- return{lookup};
+ function release(){regions.clear();combined.clear()}
+ return{lookup,release};
 })();
 if(typeof module!=='undefined')module.exports=RailNetworkCache;
