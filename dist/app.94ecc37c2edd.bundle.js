@@ -267,10 +267,11 @@ if(typeof module!=='undefined')module.exports=RailProviders;
 const RailService=(()=>{
 let stationBlockedUntil=0;
 const normalize=s=>String(s||'').trim().replace(/(站|駅)$/,'');
+function inactive(tags={}){return ['disused','abandoned','razed','demolished','removed'].some(k=>tags[k]==='yes'||/^(station|halt|tram_stop)$/.test(tags[k+':railway']||'')||tags.railway===k)}
 function candidates(data,name){
  if(!Array.isArray(data))throw Error('车站索引响应无效');
  const target=normalize(StationMatch.aliases[name]||name),original=normalize(name);
- return data.filter(r=>/^(station|halt|tram_stop)$/.test(r.railway||r['disused:railway']||'')&&StationMatch.names(r).some(n=>n===target||n===original)).map(r=>{
+ return data.filter(r=>/^(station|halt|tram_stop)$/.test(r.railway||r['disused:railway']||r['abandoned:railway']||r['razed:railway']||r['demolished:railway']||'')&&StationMatch.names(r).some(n=>n===target||n===original)).map(r=>{
   StationMatch.learn(r);
   return{name:r.name,operator:[r.operator,r['operator:en'],r.network].filter(Boolean).join(' / '),xy:[Number(r.latitude),Number(r.longitude)],tags:r,osmId:r.osm_id};
  }).filter(r=>r.xy.every(Number.isFinite)&&Math.abs(r.xy[0])<=85&&Math.abs(r.xy[1])<=180);
@@ -291,10 +292,28 @@ async function locate(names,trip,signal,progress){
  const groups=[],indices=[];
  for(let i=0;i<names.length;i++){
   const name=names[i];if(signal?.aborted)throw Error('已停止');progress?.('铁路站点索引：'+name);
-  try{groups.push(trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false));indices.push(i)}
+  try{let found=trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false);
+   if(trip.timetable&&i>0&&i<names.length-1&&!trip.overrides?.[name]){found=found.filter(c=>!inactive(c.tags));if(!found.length){progress?.('历史途经站已停用：'+name+'，按现有铁路连接前后有效站点');continue}}
+   groups.push(found);indices.push(i)}
   catch(e){if(e.stationMissing&&trip.timetable&&i>0&&i<names.length-1)continue;throw e}
  }
  if(groups.length<2)throw Error('有效铁路站点不足');
+ // Historical names may now resolve to unrelated namesakes, including abroad.
+ // Bound intermediate candidates by trusted endpoint coordinates and mileage.
+ // Missing historical intermediate stops may be bypassed on actual current rail.
+ if(trip.timetable?.stops&&groups.length>2){
+  const stops=trip.timetable.stops,anchors=[0,groups.length-1].filter(i=>groups[i].some(c=>c.stationId));
+  for(let i=groups.length-2;i>0;i--){
+   if(trip.overrides?.[names[indices[i]]])continue;
+   const candidates=groups[i].filter(c=>anchors.every(a=>{
+    const expected=Math.abs(Number(stops[indices[i]]?.mileage)-Number(stops[indices[a]]?.mileage));
+    if(!Number.isFinite(expected)||expected<=0)return true;
+    return groups[a].filter(p=>p.stationId).some(p=>Core.km(p.xy,c.xy)<=expected*3+100);
+   }));
+   if(candidates.length)groups[i]=candidates;
+   else{progress?.('历史途经站坐标与行程区域不符：'+names[indices[i]]+'，按现有铁路连接前后有效站点');groups.splice(i,1);indices.splice(i,1);anchors.forEach((a,j)=>{if(a>i)anchors[j]--})}
+  }
+ }
  const chosen=StationMatch.joint(groups,trip);
  trip._routeStopIndices=indices;
  trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.light_rail!=='yes'&&c.tags?.monorail!=='yes'&&c.tags?.tram!=='yes'&&!/^(subway|light_rail|monorail|tram)$/.test(c.tags?.station||'')&&!/地下鉄|地铁|モノレール|ゆりかもめ|Metro|Subway|Monorail/i.test(c.operator));
@@ -580,9 +599,10 @@ const MapPresentation=(()=>{
 function stops(rows){const result=new Map();for(const t of rows)if(t.path&&t.selected!==false)for(const [p,label] of [[t.path[0],t.from],[t.path.at(-1),t.to]]){const key=t.mode+':'+p.join(',');result.set(key,{type:'Feature',properties:{mode:t.mode,label},geometry:{type:'Point',coordinates:[p[1],p[0]]}})}return{type:'FeatureCollection',features:[...result.values()]}}
 function add(map,data,stopData){
  map.addSource('journeys',{type:'geojson',data});map.addSource('stops',{type:'geojson',data:stopData});
- map.addLayer({id:'flight-lines',type:'line',source:'journeys',filter:['==',['get','mode'],'air'],paint:{'line-color':'#e6bf00','line-width':1.5,'line-opacity':.55}});
+ map.addLayer({id:'flight-outline',type:'line',source:'journeys',filter:['==',['get','mode'],'air'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#16485c','line-width':2.6,'line-opacity':.3}});
+ map.addLayer({id:'flight-lines',type:'line',source:'journeys',filter:['==',['get','mode'],'air'],layout:{'line-cap':'round','line-join':'round'},paint:{'line-color':'#00bce8','line-width':1.6,'line-opacity':.82}});
  map.addLayer({id:'journey-lines',type:'line',source:'journeys',filter:['!=',['get','mode'],'air'],paint:{'line-color':'#dc3038','line-width':3.5,'line-opacity':.58}});
- map.addLayer({id:'stop-points',type:'circle',source:'stops',paint:{'circle-radius':4,'circle-color':['match',['get','mode'],'air','#e6bf00','#33755b']}});
+ map.addLayer({id:'stop-points',type:'circle',source:'stops',paint:{'circle-radius':4,'circle-color':['match',['get','mode'],'air','#f7fdff','#33755b'],'circle-stroke-color':'#007caa','circle-stroke-width':['match',['get','mode'],'air',1.5,0]}});
 
 }
 return{stops,add};})();
