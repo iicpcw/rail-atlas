@@ -26,7 +26,11 @@ jobs:
         run: |
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN" --jq .head_sha)" = "$GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN" --jq .conclusion)" = success
-          gh run download "$PAGES_RUN" -n github-pages -D .release-pages
+          attempt=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN" --jq .run_attempt)
+          artifact="github-pages-$attempt"
+          count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$PAGES_RUN/artifacts" --jq "[.artifacts[] | select(.name == \"$artifact\" and .expired == false)] | length")
+          if [ "$count" -eq 0 ]; then artifact=github-pages; fi
+          gh run download "$PAGES_RUN" -n "$artifact" -D .release-pages
           tar -xf .release-pages/artifact.tar -C dist
       - name: Package source, local app and railway data
         run: python scripts/package-release.py "$RELEASE_VERSION"
@@ -34,3 +38,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "v$RELEASE_VERSION" "release-assets/rail-atlas-$RELEASE_VERSION.zip" "release-assets/rail-atlas-$RELEASE_VERSION-source.zip" "release-assets/rail-atlas-$RELEASE_VERSION-rail-data.zip" --target "$GITHUB_SHA" --title "$RELEASE_VERSION" --notes-file "RELEASE-$RELEASE_VERSION.md"
+
