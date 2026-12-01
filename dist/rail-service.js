@@ -88,7 +88,7 @@ function merge(full,leg,station){
  }
  throw Error('途经站两侧轨道未连接，未用直线拼接；请核对站台或途经线路');
 }
-async function route(points,signal,progress,trip={}){
+async function calculateRoute(points,signal,progress,trip={}){
  if(points.length<2)throw Error('至少需要两个铁路站点');
  delete trip._routeSource;
  const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
@@ -196,5 +196,19 @@ async function route(points,signal,progress,trip={}){
  for(const p of points)if((RailQuality.nearest(full,p)?.distance??Infinity)>1)throw Error('拼接路径未经过指定停站');
  return full;
 }
-return{station,locate,route,validate,candidates,merge};})();
+const routeResults=new Map(),routePending=new Map();
+async function route(points,signal,progress,trip={}){
+ if(signal?.aborted)throw Error('已停止');
+ const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=trip.timetable?.stops;
+ const expected=indices.slice(1).map((n,i)=>{const km=Number(stops?.[n]?.mileage)-Number(stops?.[indices[i]]?.mileage);return km>0?km:0});
+ const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected]);
+ const hit=!trip._forceRegenerate&&routeResults.get(key);
+ if(hit){routeResults.delete(key);routeResults.set(key,hit);trip._routeSource=hit.source;return hit.path}
+ const pending=routePending.get(key);
+ if(!trip._forceRegenerate&&pending&&pending.signal===signal){const result=await pending.promise;trip._routeSource=result.source;return result.path}
+ const job={signal,promise:null};job.promise=(async()=>{const path=await calculateRoute(points,signal,progress,trip),result={path,source:trip._routeSource};routeResults.set(key,result);while(routeResults.size>128)routeResults.delete(routeResults.keys().next().value);return result})();
+ routePending.set(key,job);try{return(await job.promise).path}finally{if(routePending.get(key)===job)routePending.delete(key)}
+}
+function release(){routeResults.clear()}
+return{station,locate,route,validate,candidates,merge,release};})();
 if(typeof module!=='undefined')module.exports=RailService;

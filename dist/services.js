@@ -1,8 +1,11 @@
 const Services=(()=>{
 const memory=new Map(),pending=new Map();
+const heavy=key=>key.startsWith('rail-network:')||key.startsWith('osm:');
+function remember(key,value){memory.delete(key);memory.set(key,value);while(memory.size>128)memory.delete(memory.keys().next().value);const large=[...memory.keys()].filter(heavy);while(large.length>2)memory.delete(large.shift())}
+function release(){memory.clear()}
 const db=typeof indexedDB==='undefined'?Promise.resolve(null):new Promise(resolve=>{const timer=setTimeout(()=>resolve(null),1500);const r=indexedDB.open('rail-atlas-data',1);r.onupgradeneeded=()=>r.result.createObjectStore('cache');r.onsuccess=()=>{clearTimeout(timer);resolve(r.result)};r.onblocked=r.onerror=()=>{clearTimeout(timer);resolve(null)}});
-async function read(key,age=Infinity){if(memory.has(key)){const v=memory.get(key);if(Date.now()-v.at<age)return v.value}try{const d=await db;if(!d)return;const v=await new Promise(resolve=>{const r=d.transaction('cache').objectStore('cache').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve()});if(v&&Date.now()-v.at<age){memory.set(key,v);return v.value}}catch{}}
-async function write(key,value){const v={at:Date.now(),value};memory.set(key,v);try{const d=await db;if(d)d.transaction('cache','readwrite').objectStore('cache').put(v,key)}catch{}return value}
+async function read(key,age=Infinity){if(memory.has(key)){const v=memory.get(key);if(Date.now()-v.at<age){remember(key,v);return v.value}memory.delete(key)}try{const d=await db;if(!d)return;const v=await new Promise(resolve=>{const r=d.transaction('cache').objectStore('cache').get(key);r.onsuccess=()=>resolve(r.result);r.onerror=()=>resolve()});if(v&&Date.now()-v.at<age){if(!heavy(key))remember(key,v);return v.value}}catch{}}
+async function write(key,value){const v={at:Date.now(),value};try{const d=await db;if(!d||!heavy(key))remember(key,v);if(d)d.transaction('cache','readwrite').objectStore('cache').put(v,key)}catch{remember(key,v)}return value}
 const queues=new Map(),nextAt=new Map(),blocked=new Map();
 function pause(ms,signal){if(signal?.aborted)return Promise.reject(Error('已停止'));return new Promise((resolve,reject)=>{const abort=()=>{clearTimeout(timer);reject(Error('已停止'))},timer=setTimeout(()=>{signal?.removeEventListener('abort',abort);resolve()},ms);signal?.addEventListener('abort',abort,{once:true})})}
 function hostOf(url){try{return new URL(url).hostname}catch{return ''}}
@@ -26,5 +29,5 @@ async function overpass(q,signal,progress=()=>{}){const key='osm:'+q;const hit=a
 const job=(async()=>{let errors=[];const available=endpoints.filter(e=>Date.now()>=(health.get(e)?.retryAt||0)).sort((a,b)=>(health.get(a)?.lastUsed||0)-(health.get(b)?.lastUsed||0));for(const endpoint of available){const state=health.get(endpoint)||{failures:0,lastUsed:0,latency:0};state.lastUsed=++sequence;health.set(endpoint,state);const start=Date.now();progress('查询 OSM · '+new URL(endpoint).hostname+'（最多 15 秒）');try{const data=await json(endpoint,{signal,timeout:15000,method:'POST',body:new URLSearchParams({data:'[out:json][timeout:12];'+q})});if(data.remark||!Array.isArray(data.elements))throw Error(data.remark||'无效响应');state.failures=0;state.retryAt=0;state.latency=Date.now()-start;return await write(key,data.elements)}catch(e){if(signal?.aborted)throw e;state.failures++;state.retryAt=Date.now()+Math.min(300000,30000*2**(state.failures-1));errors.push(new URL(endpoint).hostname+': '+e.message);progress('镜像暂不可用，自动切换：'+new URL(endpoint).hostname)}}throw Error('OSM 镜像暂不可用'+(errors.length?'（'+errors.join(' / ')+'）':'，节点正在冷却，请稍后重试')+'；行程已保留。')})();pending.set(key,job);try{return await job}finally{pending.delete(key)}}
 let airports;
 async function airport(code,signal){if(!airports)airports=await json('data/airports.json',{signal});const xy=airports[code.trim().toUpperCase()];if(!xy)throw Error('机场代码 '+code+' 不在坐标库，请核对三字码或补充坐标');return xy}
-return{read,write,json,overpass,airport};})();
+return{read,write,json,overpass,airport,release};})();
 if(typeof module!=='undefined')module.exports=Services;

@@ -53,5 +53,6 @@ async function lookup(trip,train,section,{signal,knownVersions=[]}={}){
  }
  return null;
 }
-return{index,lookup,select};})();
+function release(){books.clear()}
+return{index,lookup,select,release};})();
 if(typeof module!=='undefined')module.exports=TimetableCache;

@@ -66,6 +66,7 @@ jobs:
           node tests/repair-latency.cjs
           node tests/performance.cjs
           node tests/batch-workers.cjs
+          node tests/batch-retention.cjs
           node tests/retry-failed.cjs
           node tests/routing-quality.cjs
           node tests/rail-service.cjs
@@ -98,7 +99,6 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
-
 
 
 
