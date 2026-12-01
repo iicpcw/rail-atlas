@@ -58,6 +58,7 @@ jobs:
           node tests/share-summary.cjs
           node tests/local-router.cjs
           node tests/offline-repair.cjs
+          node tests/offline-speed.cjs
           node tests/worker-pool.cjs
           node tests/memory-bounds.cjs
           node tests/router-speed.cjs

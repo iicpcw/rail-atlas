@@ -3,7 +3,7 @@ const LocalRouter=(()=>{
  const limit=typeof navigator!=='undefined'&&(navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4)?1:2;
  function finish(slot,error,data){const job=slot.job;if(!job)return;slot.job=null;job.cleanup();if(error)job.reject(error);else{data.path.nodeIds=data.nodeIds;job.resolve(data.path)}pump()}
  function pump(){while(queue.length){let slot=slots.find(s=>!s.job&&s.loaded.has(queue[0].key))||slots.find(s=>!s.job);if(!slot){if(slots.length>=limit)return;slot={worker:null,job:null,loaded:new Set()};slots.push(slot)}const job=queue.shift();if(job.signal?.aborted){job.cleanup();job.reject(Error('已停止'));continue}slot.job=job;job.slot=slot;
-  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261130-speed',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
+  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261201-v12',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
   job.timer=setTimeout(()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地路网计算超时'))},30000);
   const elements=slot.loaded.has(job.key)?undefined:job.network;slot.loaded.clear();slot.loaded.add(job.key);try{slot.worker.postMessage({id:job.id,key:job.key,elements,a:job.a,b:job.b,options:job.options})}catch(e){slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,e)}
  }}

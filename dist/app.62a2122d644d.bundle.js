@@ -108,14 +108,29 @@ function geoJSONPath(path){
  }segments.push(current);return segments.length===1?{type:'LineString',coordinates:segments[0]}:{type:'MultiLineString',coordinates:segments};
 }
 class Heap{constructor(){this.h=[]}push(v){let h=this.h;h.push(v);let i=h.length-1;while(i){let p=(i-1)>>1;if(h[p][0]<=v[0])break;h[i]=h[p];i=p}h[i]=v}pop(){let h=this.h,r=h[0],v=h.pop();if(h.length){let i=0;while(i*2+1<h.length){let j=i*2+1;if(j+1<h.length&&h[j+1][0]<h[j][0])j++;if(h[j][0]>=v[0])break;h[i]=h[j];i=j}h[i]=v}return r}}
-function route(elements,a,b,options={}){let points=new Map(),graph=new Map();for(const w of elements){if(w.type!=='way'||!w.geometry||!w.nodes)continue;w.nodes.forEach((id,i)=>{const g=w.geometry[i];if(g)points.set(id,[g.lat,g.lon])});for(let i=1;i<w.nodes.length;i++){const u=w.nodes[i-1],v=w.nodes[i];if(!points.has(u)||!points.has(v))continue;const d=km(points.get(u),points.get(v));if(!graph.has(u))graph.set(u,[]);if(!graph.has(v))graph.set(v,[]);graph.get(u).push([v,d]);graph.get(v).push([u,d])}}
-function candidates(p){let all=[];for(const [id,xy]of points){const d=km(p,xy);if(d<=1.5&&graph.has(id))all.push([id,d])}all.sort((a,b)=>a[1]-b[1]);if(!all.length)return [];return all.filter(x=>x[1]<=all[0][1]+(options.snapSlack??.12))}
-const starts=options.startNodeId!=null?(graph.has(options.startNodeId)?[[options.startNodeId,0]]:[]):options.exactStart?candidates(a).filter(x=>x[1]<1e-7):candidates(a),ends=new Map(candidates(b));if(!starts.length||!ends.size)throw Error('站点附近 1.5 km 内未找到轨道，请检查站点坐标');let heap=new Heap(),cost=new Map(),prev=new Map(),best=Infinity,finish=null;
+ const prepared=new WeakMap();
+ function prepare(elements){
+  if(prepared.has(elements))return prepared.get(elements);
+  const xy=new Map(),graph=new Map(),operators=new Map();for(const w of elements){if(w.type!=='way'||!w.nodes||!w.geometry)continue;w.nodes.forEach((id,i)=>{const p=w.geometry[i];if(p){xy.set(id,[p.lat,p.lon]);if(w.tags?.operator){if(!operators.has(id))operators.set(id,new Set());operators.get(id).add(w.tags.operator)}}});for(let i=1;i<w.nodes.length;i++){const a=w.nodes[i-1],b=w.nodes[i];if(!xy.has(a)||!xy.has(b))continue;const d=km(xy.get(a),xy.get(b));if(!graph.has(a))graph.set(a,new Map());if(!graph.has(b))graph.set(b,new Map());graph.get(a).set(b,d);graph.get(b).set(a,d)}}
+  const component=new Map();let number=0;for(const id of graph.keys()){if(component.has(id))continue;const stack=[id];component.set(id,++number);while(stack.length){const u=stack.pop();for(const v of graph.get(u).keys())if(!component.has(v)){component.set(v,number);stack.push(v)}}}
+  const cells=new Map();for(const[id,p]of xy){const key=Math.floor(p[0]*20)+','+(((Math.floor(p[1]*20)+3600)%7200+7200)%7200-3600);if(!cells.has(key))cells.set(key,[]);cells.get(key).push(id)}
+  const value={xy,graph,operators,component,cells,nearCache:new Map()};prepared.set(elements,value);return value;
+ }
+
+function nearby(elements,p){const {xy,graph,cells,nearCache}=prepare(elements),key=p.join(',');if(nearCache.has(key))return nearCache.get(key);
+ const near=[],dy=1.5/110,dx=Math.min(180,dy/Math.max(.001,Math.cos((Math.abs(p[0])+dy)*Math.PI/180)));
+ for(let lat=Math.floor((p[0]-dy)*20);lat<=Math.floor((p[0]+dy)*20);lat++)for(let lon=Math.floor((p[1]-dx)*20);lon<=Math.floor((p[1]+dx)*20);lon++){const wrapped=((lon+3600)%7200+7200)%7200-3600;for(const id of cells.get(lat+','+wrapped)||[]){const d=km(p,xy.get(id));if(d<=1.5&&graph.has(id))near.push([id,d])}}
+ near.sort((a,b)=>a[1]-b[1]);nearCache.set(key,near);while(nearCache.size>128)nearCache.delete(nearCache.keys().next().value);return near;
+}
+
+function route(elements,a,b,options={}){const {xy:points,graph,component,cells}=prepare(elements);
+function candidates(p){const all=nearby(elements,p);return all.filter(x=>x[1]<=all[0][1]+(options.snapSlack??.12))}
+const starts=options.startNodeId!=null?(graph.has(options.startNodeId)?[[options.startNodeId,0]]:[]):options.exactStart?candidates(a).filter(x=>x[1]<1e-7):candidates(a),ends=new Map(candidates(b));if(!starts.length||!ends.size)throw Error('站点附近 1.5 km 内未找到轨道，请检查站点坐标');const connected=new Set(starts.map(([id])=>component.get(id)));for(const id of ends.keys())if(!connected.has(component.get(id)))ends.delete(id);if(!ends.size)throw Error('OSM 铁路网络不连通');let heap=new Heap(),cost=new Map(),prev=new Map(),best=Infinity,finish=null;
 for(const [id,snap]of starts){cost.set(id,snap*4);heap.push([snap*4,id])}
 while(heap.h.length){let [d,u]=heap.pop();if(d!==cost.get(u))continue;if(d>=best)break;if(ends.has(u)){const total=d+ends.get(u)*4;if(total<best){best=total;finish=u}}for(const [v,w]of graph.get(u)||[]){let nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd,v])}}}
 if(finish!==null){let u=finish,out=[points.get(u)],ids=[u];while(prev.has(u)){u=prev.get(u);out.push(points.get(u));ids.push(u)}out.reverse();out.nodeIds=ids.reverse();return out}throw Error('OSM 铁路网络不连通或超出查询范围；请补充途经站后重试')}
 
-return{km,ellipse,route,geoJSONPath};})();
+return{km,ellipse,route,geoJSONPath,prepare,nearby};})();
 if(typeof module!=='undefined')module.exports=Core;
 
 
@@ -181,20 +196,17 @@ if(typeof module!=='undefined')module.exports=RailNetworkCache;
 // Joint station-track selection: carry all reachable platform candidates to the next leg.
 const ViaRouter=(()=>{
  class Heap{constructor(){this.h=[]}push(v){let h=this.h,i=h.length;h.push(v);while(i){const p=(i-1)>>1;if(h[p][0]<=v[0])break;h[i]=h[p];i=p}h[i]=v}pop(){const h=this.h,r=h[0],v=h.pop();if(h.length){let i=0;while(i*2+1<h.length){let j=i*2+1;if(j+1<h.length&&h[j+1][0]<h[j][0])j++;if(h[j][0]>=v[0])break;h[i]=h[j];i=j}h[i]=v}return r}}
- const prepared=new WeakMap();
- function prepare(elements){
-  if(prepared.has(elements))return prepared.get(elements);
-  const xy=new Map(),graph=new Map(),operators=new Map();for(const w of elements){if(w.type!=='way'||!w.nodes||!w.geometry)continue;w.nodes.forEach((id,i)=>{const p=w.geometry[i];if(p){xy.set(id,[p.lat,p.lon]);if(w.tags?.operator){if(!operators.has(id))operators.set(id,new Set());operators.get(id).add(w.tags.operator)}}});for(let i=1;i<w.nodes.length;i++){const a=w.nodes[i-1],b=w.nodes[i];if(!xy.has(a)||!xy.has(b))continue;const d=Core.km(xy.get(a),xy.get(b));if(!graph.has(a))graph.set(a,new Map());if(!graph.has(b))graph.set(b,new Map());graph.get(a).set(b,d);graph.get(b).set(a,d)}}
-  const component=new Map();let number=0;for(const id of graph.keys()){if(component.has(id))continue;const stack=[id];component.set(id,++number);while(stack.length){const u=stack.pop();for(const v of graph.get(u).keys())if(!component.has(v)){component.set(v,number);stack.push(v)}}}
-  const value={xy,graph,operators,component};prepared.set(elements,value);return value;
- }
+ const prepare=elements=>Core.prepare(elements);
  function route(elements,stops,options={}){
-  const {xy,graph,operators,component}=prepare(elements);
-  const groups=stops.map((p,stationIndex)=>{const near=[];for(const[id,q]of xy){if(Math.abs(p[0]-q[0])>1.5/110)continue;const d=Core.km(p,q);if(d<1.5&&graph.has(id))near.push([id,d])}near.sort((a,b)=>a[1]-b[1]);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+Math.min(1.25,options.snapSlack??.75)),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
+  const {xy,graph,operators,component,cells}=prepare(elements);
+  const groups=stops.map((p,stationIndex)=>{const near=Core.nearby(elements,p);if(!near.length)throw Error('车站附近未找到本地轨道');const candidates=near.filter(x=>x[1]<=near[0][1]+Math.min(1.25,options.snapSlack??.75)),operator=options.operators?.[stationIndex],matches=id=>operator&&[...(operators.get(id)||[])].some(op=>op.split(';').some(v=>v.includes(operator)||operator.includes(v)));const matched=candidates.filter(([id])=>matches(id));return new Map(matched.length?matched:candidates)});
   let starts=new Map([...groups[0]].map(([id,d])=>[id,d*4]));const traces=[];
   for(let stage=1;stage<groups.length;stage++){
-   const targets=groups[stage],reachable=new Set([...starts.keys()].map(id=>component.get(id))),remaining=new Set([...targets.keys()].filter(id=>reachable.has(component.get(id)))),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d,id]);
-   while(remaining.size&&heap.h.length){const[d,u]=heap.pop();if(d!==cost.get(u))continue;if(remaining.delete(u)){ends.set(u,d+targets.get(u)*4);if(!remaining.size)break}for(const[v,w]of graph.get(u)||[]){const nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd,v])}}}
+   // Distance to the station's 1.5 km candidate disk is a consistent lower bound.
+   // It is zero for every destination candidate, preserving joint platform optimality.
+   const estimates=new Map();const estimate=id=>{if(!estimates.has(id))estimates.set(id,Math.max(0,Core.km(xy.get(id),stops[stage])-1.5));return estimates.get(id)};
+   const targets=groups[stage],reachable=new Set([...starts.keys()].map(id=>component.get(id))),remaining=new Set([...targets.keys()].filter(id=>reachable.has(component.get(id)))),cost=new Map(starts),prev=new Map(),heap=new Heap(),ends=new Map();for(const[id,d]of starts)heap.push([d+estimate(id),id,d]);
+   while(remaining.size&&heap.h.length){const[,u,d]=heap.pop();if(d!==cost.get(u))continue;if(remaining.delete(u)){ends.set(u,d+targets.get(u)*4);if(!remaining.size)break}for(const[v,w]of graph.get(u)||[]){const nd=d+w;if(nd<(cost.get(v)??Infinity)){cost.set(v,nd);prev.set(v,u);heap.push([nd+estimate(v),v,nd])}}}
    if(!ends.size)throw Error('本地轨道在相邻停站之间不连通');const trace=new Map();for(const target of ends.keys()){let node=target;while(prev.has(node)&&!trace.has(node)){const parent=prev.get(node);trace.set(node,parent);node=parent}}traces.push(trace);starts=ends;
   }
   let end=[...starts].sort((a,b)=>a[1]-b[1])[0][0];const segments=[];
@@ -212,7 +224,7 @@ const LocalRouter=(()=>{
  const limit=typeof navigator!=='undefined'&&(navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4)?1:2;
  function finish(slot,error,data){const job=slot.job;if(!job)return;slot.job=null;job.cleanup();if(error)job.reject(error);else{data.path.nodeIds=data.nodeIds;job.resolve(data.path)}pump()}
  function pump(){while(queue.length){let slot=slots.find(s=>!s.job&&s.loaded.has(queue[0].key))||slots.find(s=>!s.job);if(!slot){if(slots.length>=limit)return;slot={worker:null,job:null,loaded:new Set()};slots.push(slot)}const job=queue.shift();if(job.signal?.aborted){job.cleanup();job.reject(Error('已停止'));continue}slot.job=job;job.slot=slot;
-  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261130-speed',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
+  if(!slot.worker){slot.worker=new Worker(new URL('rail-worker.js?v=20261201-v12',document.baseURI));slot.worker.onmessage=({data})=>{if(slot.job?.id===data.id)finish(slot,data.error?Error(data.error):null,data)};slot.worker.onerror=()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地寻路线程异常'))}}
   job.timer=setTimeout(()=>{slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,Error('本地路网计算超时'))},30000);
   const elements=slot.loaded.has(job.key)?undefined:job.network;slot.loaded.clear();slot.loaded.add(job.key);try{slot.worker.postMessage({id:job.id,key:job.key,elements,a:job.a,b:job.b,options:job.options})}catch(e){slot.worker?.terminate();slot.worker=null;slot.loaded.clear();finish(slot,e)}
  }}
