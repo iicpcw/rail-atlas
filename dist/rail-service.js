@@ -27,18 +27,18 @@ async function locate(names,trip,signal,progress){
  for(let i=0;i<names.length;i++){
   const name=names[i];if(signal?.aborted)throw Error('已停止');progress?.('铁路站点索引：'+name);
   try{let found=trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false);
-   if(trip.timetable&&i>0&&i<names.length-1&&!trip.overrides?.[name]){found=found.filter(c=>!inactive(c.tags));if(!found.length){progress?.('历史途经站已停用：'+name+'，按现有铁路连接前后有效站点');continue}}
+   if(trip.timetable&&i>0&&i<names.length-1&&!trip.overrides?.[name]&&!trip._requiredRouteStops?.has(name)){found=found.filter(c=>!inactive(c.tags));if(!found.length){progress?.('历史途经站已停用：'+name+'，按现有铁路连接前后有效站点');continue}}
    groups.push(found);indices.push(i)}
-  catch(e){if(e.stationMissing&&trip.timetable&&i>0&&i<names.length-1)continue;throw e}
+  catch(e){if(e.stationMissing&&trip.timetable&&i>0&&i<names.length-1&&!trip._requiredRouteStops?.has(name))continue;throw e}
  }
  if(groups.length<2)throw Error('有效铁路站点不足');
  // Historical names may now resolve to unrelated namesakes, including abroad.
  // Bound intermediate candidates by trusted endpoint coordinates and mileage.
  // Missing historical intermediate stops may be bypassed on actual current rail.
- if(trip.timetable?.stops&&groups.length>2){
-  const stops=trip.timetable.stops,anchors=[0,groups.length-1].filter(i=>groups[i].some(c=>c.stationId));
+ if((trip._routingStops||trip.timetable?.stops)&&groups.length>2){
+  const stops=trip._routingStops||trip.timetable.stops,anchors=[0,groups.length-1].filter(i=>groups[i].some(c=>c.stationId));
   for(let i=groups.length-2;i>0;i--){
-   if(trip.overrides?.[names[indices[i]]])continue;
+   if(trip.overrides?.[names[indices[i]]]||trip._requiredRouteStops?.has(names[indices[i]]))continue;
    const candidates=groups[i].filter(c=>anchors.every(a=>{
     const expected=Math.abs(Number(stops[indices[i]]?.mileage)-Number(stops[indices[a]]?.mileage));
     if(!Number.isFinite(expected)||expected<=0)return true;
@@ -106,7 +106,7 @@ async function calculateRoute(points,signal,progress,trip={}){
    progress?.('本地铁路路网：联合匹配全程停站');
    for(const snapSlack of [.75,1.25]){try{
    if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
-   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators,snapSlack},signal),stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
+   const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators,snapSlack},signal),stops=(trip._routingStops||trip.timetable?.stops),indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
    for(let i=0;i<segments.length;i++){const expected=stops?Number(stops[indices[i+1]]?.mileage)-Number(stops[indices[i]]?.mileage):0;RailQuality.assess(segments[i],[points[i],points[i+1]],{expectedKm:expected>0?expected:0});joined=merge(joined,segments[i],points[i])}
    if(joined.length>2&&points.every(p=>(RailQuality.nearest(joined,p)?.distance??Infinity)<1)){trip._routeSource=snapSlack>.75?'本地铁路路网 · 离线股道修正':'本地铁路路网';return joined;}
    }catch(e){if(signal?.aborted)throw e}}
@@ -117,7 +117,7 @@ async function calculateRoute(points,signal,progress,trip={}){
   progress?.('铁路分段寻路 '+i+'/'+(points.length-1));
   const start=full.length?full.at(-1):points[i-1],pair=[start,points[i]],key='rail-leg:v5:'+mainline+':'+JSON.stringify(pair);
   let leg=trip._forceRegenerate?null:await Services.read(key,30*86400000);
-  const stops=trip.timetable?.stops,indices=trip._routeStopIndices||points.map((_,n)=>n),expected=stops?Number(stops[indices[i]]?.mileage)-Number(stops[indices[i-1]]?.mileage):0;
+  const stops=(trip._routingStops||trip.timetable?.stops),indices=trip._routeStopIndices||points.map((_,n)=>n),expected=stops?Number(stops[indices[i]]?.mileage)-Number(stops[indices[i-1]]?.mileage):0;
   const check=(path)=>{RailQuality.assess(path,pair,{expectedKm:expected>0?expected:0});merge(full,path,points[i-1]);return path};
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
@@ -199,16 +199,17 @@ async function calculateRoute(points,signal,progress,trip={}){
 const routeResults=new Map(),routePending=new Map();
 async function route(points,signal,progress,trip={}){
  if(signal?.aborted)throw Error('已停止');
- const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=trip.timetable?.stops;
+ const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=(trip._routingStops||trip.timetable?.stops);
  const expected=indices.slice(1).map((n,i)=>{const km=Number(stops?.[n]?.mileage)-Number(stops?.[indices[i]]?.mileage);return km>0?km:0});
- const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected]);
+ const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null]);
  const hit=!trip._forceRegenerate&&routeResults.get(key);
  if(hit){routeResults.delete(key);routeResults.set(key,hit);trip._routeSource=hit.source;return hit.path}
  const pending=routePending.get(key);
  if(!trip._forceRegenerate&&pending&&pending.signal===signal){const result=await pending.promise;trip._routeSource=result.source;return result.path}
- const job={signal,promise:null};job.promise=(async()=>{const path=await calculateRoute(points,signal,progress,trip),result={path,source:trip._routeSource};routeResults.set(key,result);while(routeResults.size>128)routeResults.delete(routeResults.keys().next().value);return result})();
+ const job={signal,promise:null};job.promise=(async()=>{const path=await calculateRoute(points,signal,progress,trip);if(trip._routeRule&&trip.timetable?.stops?.length){const stops=trip.timetable.stops,km=Number(stops.at(-1).mileage)-Number(stops[0].mileage);RailQuality.assess(path,[points[0],points.at(-1)],{expectedKm:km>0?km:0})}const result={path,source:trip._routeSource};routeResults.set(key,result);while(routeResults.size>128)routeResults.delete(routeResults.keys().next().value);return result})();
  routePending.set(key,job);try{return(await job.promise).path}finally{if(routePending.get(key)===job)routePending.delete(key)}
 }
 function release(){routeResults.clear()}
 return{station,locate,route,validate,candidates,merge,release};})();
 if(typeof module!=='undefined')module.exports=RailService;
+

@@ -67,6 +67,7 @@ jobs:
           node tests/performance.cjs
           node tests/batch-workers.cjs
           node tests/batch-retention.cjs
+          node tests/train-routes.cjs
           node tests/retry-failed.cjs
           node tests/routing-quality.cjs
           node tests/rail-service.cjs
