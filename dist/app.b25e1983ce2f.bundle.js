@@ -620,9 +620,9 @@ if(typeof module!=='undefined')module.exports=Timetable;
 // train-routes.js
 const TrainRoutes=(()=>{
 const storage='rail-atlas-route-rules:v1';
-// User-confirmed routing interval; not an assertion about other timetable periods.
-const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:'2026-12-02',via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-02'},
-{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:'2026-12-02',via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-02'}];
+// Confirmed route remains the default until superseded; no invented expiry date.
+const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:null,via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
+{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:null,via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
 const norm=s=>String(s||'').trim().replace(/站$/,'');
 const date=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function valid(r){if(!r||!/^([A-Z]?\d+)(\/[A-Z]?\d+)*$/.test(r.train)||!r.from||!r.to||r.from===r.to||!Array.isArray(r.via)||!r.via.length||r.via.some(n=>typeof n!=='string'||!n.trim())||!date(r.start)||!date(r.end)||r.start>r.end)throw Error('请填写车次、起终站、有效日期范围及按顺序排列的经由站');return r}
@@ -633,7 +633,7 @@ function clearCustom(){localStorage.removeItem(storage)}
 function apply(t,names){delete t._routingStops;delete t._requiredRouteStops;delete t._routeRule;
  if(t.mode!=='rail'||t.via?.trim())return names;
  const train=String(t.raw?.['班次']||'').trim().toUpperCase(),day=t.time?.label;
- const rules=list().filter(r=>r.train.split('/').some(code=>train.split('/').includes(code))&&norm(t.from)===norm(r.from)&&norm(t.to)===norm(r.to)&&day>=r.start&&day<=r.end);
+ const rules=list().filter(r=>r.train.split('/').some(code=>train.split('/').includes(code))&&norm(t.from)===norm(r.from)&&norm(t.to)===norm(r.to)&&day>=r.start&&(!r.end||day<=r.end));
  if(!rules.length)return names;
  const own=rules.filter(r=>r.source==='本机经由规则'),chosen=own.length?own:rules;
  if(new Set(chosen.map(r=>JSON.stringify(r.via))).size>1)throw Error('该日期存在冲突的列车经由规则，请核对有效范围');
@@ -782,7 +782,7 @@ function chooseMultipleSheets(){
  $('readSheets').onclick=()=>{const names=[...$('detail').querySelectorAll('[data-sheet-index]:checked')].map(e=>book.SheetNames[Number(e.dataset.sheetIndex)]);if(!names.length){$('choiceError').textContent='请至少选择一个工作表';return}book._selectedSheets=names;$('sheet').value='+';$('dialog').close();parseSheets()};
 }
 $('routeRules').onclick=()=>{
- modal('<h2>列车经由规则</h2><p>补充营业时刻表未列出的经由站。按车次、方向和日期匹配，保存在本机；不改变营业停站或行程段数。请按顺序填写完整区间内的营业停站及经由站。</p><label>车次<input id="ruleTrain" placeholder="D932"></label><label>出发站<input id="ruleFrom"></label><label>到达站<input id="ruleTo"></label><label>生效日期<input id="ruleStart" type="date"></label><label>截止日期<input id="ruleEnd" type="date"></label><label>中间经由站（按顺序，以分号分隔）<input id="ruleVia" placeholder="宁波;余姚北;绍兴北"></label><p id="ruleError"></p><button id="saveRouteRule" class="primary">保存规则</button><h3>已配置规则</h3>'+TrainRoutes.list().map(r=>'<p>'+esc(r.train+' · '+r.from+' → '+r.to+' · '+r.start+' 至 '+r.end)+'<br>'+esc(r.via.join(' → '))+'<br>'+esc(r.source)+'</p>').join(''));
+ modal('<h2>列车经由规则</h2><p>补充营业时刻表未列出的经由站。按车次、方向和日期匹配，保存在本机；不改变营业停站或行程段数。请按顺序填写完整区间内的营业停站及经由站。</p><label>车次<input id="ruleTrain" placeholder="D932"></label><label>出发站<input id="ruleFrom"></label><label>到达站<input id="ruleTo"></label><label>生效日期<input id="ruleStart" type="date"></label><label>截止日期<input id="ruleEnd" type="date"></label><label>中间经由站（按顺序，以分号分隔）<input id="ruleVia" placeholder="宁波;余姚北;绍兴北"></label><p id="ruleError"></p><button id="saveRouteRule" class="primary">保存规则</button><h3>已配置规则</h3>'+TrainRoutes.list().map(r=>'<p>'+esc(r.train+' · '+r.from+' → '+r.to+' · '+r.start+' 至 '+(r.end||'后续沿用，调图时更新'))+'<br>'+esc(r.via.join(' → '))+'<br>'+esc(r.source)+'</p>').join(''));
  $('saveRouteRule').onclick=()=>{try{if(busy)throw Error('请等待当前生成结束');const r=TrainRoutes.save({train:$('ruleTrain').value,from:$('ruleFrom').value,to:$('ruleTo').value,start:$('ruleStart').value,end:$('ruleEnd').value,via:$('ruleVia').value.split(/[;；]/).map(s=>s.trim()).filter(Boolean)});for(const t of trips)if(t.mode==='rail'&&String(t.raw['班次']).trim().toUpperCase()===r.train&&t.from===r.from&&t.to===r.to&&t.time?.label>=r.start&&t.time?.label<=r.end){delete t.path;t.error='';t.status='经由规则已更新，待重新生成'}$('dialog').close();render();tell('经由规则已保存；点击生成全部或生成勾选重新生成匹配行程')}catch(e){$('ruleError').textContent=e.message}};
 };
 $('toggleSidebar').onclick=()=>{const collapsed=document.body.classList.toggle('sidebar-collapsed');$('toggleSidebar').setAttribute('aria-expanded',String(!collapsed));setTimeout(()=>map.resize(),220)};

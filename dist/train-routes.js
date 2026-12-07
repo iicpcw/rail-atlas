@@ -1,8 +1,8 @@
 const TrainRoutes=(()=>{
 const storage='rail-atlas-route-rules:v1';
-// User-confirmed routing interval; not an assertion about other timetable periods.
-const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:'2026-12-02',via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-02'},
-{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:'2026-12-02',via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-02'}];
+// Confirmed route remains the default until superseded; no invented expiry date.
+const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:null,via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
+{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:null,via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
 const norm=s=>String(s||'').trim().replace(/站$/,'');
 const date=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function valid(r){if(!r||!/^([A-Z]?\d+)(\/[A-Z]?\d+)*$/.test(r.train)||!r.from||!r.to||r.from===r.to||!Array.isArray(r.via)||!r.via.length||r.via.some(n=>typeof n!=='string'||!n.trim())||!date(r.start)||!date(r.end)||r.start>r.end)throw Error('请填写车次、起终站、有效日期范围及按顺序排列的经由站');return r}
@@ -13,7 +13,7 @@ function clearCustom(){localStorage.removeItem(storage)}
 function apply(t,names){delete t._routingStops;delete t._requiredRouteStops;delete t._routeRule;
  if(t.mode!=='rail'||t.via?.trim())return names;
  const train=String(t.raw?.['班次']||'').trim().toUpperCase(),day=t.time?.label;
- const rules=list().filter(r=>r.train.split('/').some(code=>train.split('/').includes(code))&&norm(t.from)===norm(r.from)&&norm(t.to)===norm(r.to)&&day>=r.start&&day<=r.end);
+ const rules=list().filter(r=>r.train.split('/').some(code=>train.split('/').includes(code))&&norm(t.from)===norm(r.from)&&norm(t.to)===norm(r.to)&&day>=r.start&&(!r.end||day<=r.end));
  if(!rules.length)return names;
  const own=rules.filter(r=>r.source==='本机经由规则'),chosen=own.length?own:rules;
  if(new Set(chosen.map(r=>JSON.stringify(r.via))).size>1)throw Error('该日期存在冲突的列车经由规则，请核对有效范围');
