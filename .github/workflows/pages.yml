@@ -31,13 +31,15 @@ jobs:
             dist/data/rail-networks
             dist/data/stations-japan
             dist/data/station-history
-          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs', 'scripts/build-station-history.cjs', 'scripts/station-history-seeds.json') }}
+          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs', 'scripts/build-station-history.cjs', 'scripts/station-history-seeds.json', 'scripts/update-station-history.cjs') }}
           restore-keys: rail-network-
       - name: Prepare verified offline railway extracts
         if: steps.rail-network.outputs.cache-hit != 'true'
         env:
           REUSE_LOCAL_NETWORKS: 1
         run: node scripts/build-networks.cjs
+      - name: Update station history metadata
+        run: node scripts/update-station-history.cjs
       - name: Build versioned application bundle
         run: node scripts/build.mjs
       - name: Check JavaScript and route edge cases

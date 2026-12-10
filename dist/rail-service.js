@@ -102,7 +102,7 @@ function merge(full,leg,station){
 async function calculateRoute(points,signal,progress,trip={}){
  if(points.length<2)throw Error('至少需要两个铁路站点');
  delete trip._routeSource;
- const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[];
+ const mainline=trip._railMainline??(StationMatch.context(trip).label==='国铁');let full=[],retiredLocalTried=false;
  // A failed provider pair must not be retried for every shifted endpoint.
  const requests=new Map();let unavailable=null;
  async function requestRail(query,repair=true){
@@ -114,7 +114,7 @@ async function calculateRoute(points,signal,progress,trip={}){
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
   try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
-   progress?.('本地铁路路网：联合匹配全程停站');
+   retiredLocalTried=trip._matchedStations?.some(s=>s.historicalEndpoint)||false;progress?.('本地铁路路网：联合匹配全程停站');
    for(const snapSlack of [.75,1.25]){try{
    if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
    const segments=await LocalRouter.route(network,null,null,{via:points,operators:trip._localOperators,snapSlack},signal),stops=(trip._routingStops||trip.timetable?.stops),indices=trip._routeStopIndices||points.map((_,n)=>n);let joined=[];
@@ -132,6 +132,7 @@ async function calculateRoute(points,signal,progress,trip={}){
    }
   }}catch(e){if(signal?.aborted)throw e}
  }
+ if(retiredLocalTried)throw Error('已尝试旧站现址及邻近连通轨道，尚未找到可用铁路路径；未向外部服务重复请求停用站');
  for(let i=1;i<points.length;i++){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
   progress?.('铁路分段寻路 '+i+'/'+(points.length-1));
@@ -221,7 +222,7 @@ async function route(points,signal,progress,trip={}){
  if(signal?.aborted)throw Error('已停止');
  const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=(trip._routingStops||trip.timetable?.stops);
  const expected=indices.slice(1).map((n,i)=>{const km=Number(stops?.[n]?.mileage)-Number(stops?.[indices[i]]?.mileage);return km>0?km:0});
- const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null]);
+ const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null,trip._matchedStations?.map(s=>!!s.historicalEndpoint)||null]);
  const hit=!trip._forceRegenerate&&routeResults.get(key);
  if(hit){routeResults.delete(key);routeResults.set(key,hit);trip._routeSource=hit.source;return hit.path}
  const pending=routePending.get(key);

@@ -5,7 +5,7 @@ const root=path.resolve(__dirname,'..'),input=path.resolve(process.argv[2]||path
 const sources=require('./network-sources.json'),sourceUrl=s=>s.url||`https://download.geofabrik.de/asia/${s.country||'china'}/${s.name}/${s.name}-${s.date}.osm.pbf`;
 const reuseJapan=sources.filter(s=>s.country==='japan').every(s=>fs.existsSync(path.join(out,s.name+'-'+s.date+'.json.gz')))&&Array.from({length:16},(_,i)=>path.join(root,'dist/data/stations-japan',i+'.json')).every(f=>fs.existsSync(f));
 const historyDir=path.join(root,'dist/data/station-history/regions');fs.mkdirSync(historyDir,{recursive:true});
-const reusable=s=>process.env.REUSE_LOCAL_NETWORKS==='1'&&fs.existsSync(path.join(historyDir,s.name+'.json'))&&(s.country!=='japan'||reuseJapan)&&fs.existsSync(path.join(out,s.name+'-'+s.date+'.json.gz'));
+const reusable=s=>process.env.REUSE_LOCAL_NETWORKS==='1'&&(s.country!=='japan'||reuseJapan)&&fs.existsSync(path.join(out,s.name+'-'+s.date+'.json.gz'));
 const missing=sources.filter(s=>!reusable(s)&&!fs.existsSync(path.join(input,s.name+'.osm.pbf')));
 console.log('Reusing '+sources.filter(reusable).length+' regional extracts; downloading '+missing.length+' source files');
 if(missing.length)execFileSync('curl',['--parallel','--parallel-max','2','--fail','--location','--silent','--show-error','--retry','2','--max-time','900',...missing.flatMap(s=>['--output',path.join(input,s.name+'.osm.pbf'),sourceUrl(s)])],{stdio:'inherit'});
