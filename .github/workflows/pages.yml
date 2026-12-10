@@ -30,7 +30,8 @@ jobs:
           path: |
             dist/data/rail-networks
             dist/data/stations-japan
-          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs') }}
+            dist/data/station-history
+          key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs', 'scripts/build-station-history.cjs', 'scripts/station-history-seeds.json') }}
           restore-keys: rail-network-
       - name: Prepare verified offline railway extracts
         if: steps.rail-network.outputs.cache-hit != 'true'
@@ -60,6 +61,7 @@ jobs:
           node tests/offline-repair.cjs
           node tests/offline-speed.cjs
           node tests/station-geography.cjs
+          node tests/station-history.cjs
           node tests/worker-pool.cjs
           node tests/memory-bounds.cjs
           node tests/router-speed.cjs

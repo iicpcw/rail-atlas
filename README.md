@@ -68,3 +68,11 @@ Release 附带本地运行包、包含已构建数据的源码包和独立铁路
 分享图片显示当前可见且已生成行程的时间范围（含跨日到达）、铁路与航空段数、总里程。缺少日期的行程单独注明；里程优先使用表内正数里程，缺失时铁路按轨迹长度、航班按机场间大圆距离估算并注明估算段数。
 
 Batch generation bounds in-memory regional and worker network caches, releases idle workers after completion, and keeps only reachable candidate traces between timetable stops. Low-memory devices use one generation worker. Large batches refresh previews at five-second intervals; final results remain complete.
+
+
+车站沿革与历史端点：
+- 从缓存地区 OSM 源文件保留当前名、旧名、带年代的旧名、稳定标识、运营方和停用状态，生成 `data/station-history/index.json`；更新脚本同时更新沿革数据。
+- 同一稳定实体有唯一近邻现址时使用现址；明确的跨实体替代关系单独保存来源，不把两站强行合并为同一历史车站。
+- 有明确停用标记且没有已知替代站时，最多尝试旧址 3 公里内真实轨道的连通候选；不创造铁路边，不按最近站名猜迁址。
+- 原始行程名称与营业停站不改写；沿革数据版本参与轨迹缓存键。人工坐标优先。
+- 数据缺失、不唯一或旧址周围没有可用轨道时仍可能无法生成；缺少车站搜索结果不等于停用。OSM 的沿革标记并非完整历史档案。

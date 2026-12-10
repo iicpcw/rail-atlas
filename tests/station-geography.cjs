@@ -6,7 +6,7 @@ async function run(){
  Services:{read:async()=>null,write:async()=>{},json:async url=>{
  if(/^https?:/.test(url))return [{name:'松江',railway:'station',osm_id:265970626,latitude:35.4640129,longitude:133.06387}];
  return JSON.parse(fs.readFileSync(root+url));}},fetch:async url=>new Response(fs.readFileSync(root+url)),RailProviders:{request:async()=>{routingCalls++;throw Error('External routing forbidden')}}};
- vm.createContext(c);for(const f of ['stations','station-cache','via-router','local-router','rail-network-cache','rail-quality','rail-service'])vm.runInContext(fs.readFileSync(root+f+'.js','utf8'),c);
+ vm.createContext(c);for(const f of ['stations','station-history','station-cache','via-router','local-router','rail-network-cache','rail-quality','rail-service'])vm.runInContext(fs.readFileSync(root+f+'.js','utf8'),c);
  const names=['嘉兴','嘉善','松江','上海南'],trip={from:names[0],to:names.at(-1),raw:{承运:'中国铁路'},timetable:{stops:names.map((station_name,i)=>({station_name,mileage:[0,18,54,80][i]}))}},R=c.module.exports;
  const points=await R.locate(names,trip);assert.deepEqual(Array.from(trip._routeStopIndices),[0,1,3]);
  assert.equal(points.length,3);const path=await R.route(points,null,null,trip),length=vm.runInContext('RailQuality',c).length(path);
