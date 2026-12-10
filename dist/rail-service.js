@@ -23,10 +23,10 @@ async function station(name,signal,useLocal=false){
  }catch(e){if(e.status===429)stationBlockedUntil=Date.now()+60000;else if(!signal?.aborted&&/HTTP|超时|fetch/i.test(e.message))stationBlockedUntil=Date.now()+15000;throw e}
 }
 async function locate(names,trip,signal,progress){
- const groups=[],indices=[];
+ const groups=[],indices=[],china=StationMatch.context(trip).label==='国铁';
  for(let i=0;i<names.length;i++){
   const name=names[i];if(signal?.aborted)throw Error('已停止');progress?.('铁路站点索引：'+name);
-  try{let found=trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false);
+  try{const replacement=china&&(i===0||i===names.length-1)&&!trip.overrides?.[name]&&typeof StationCache!=='undefined'?await StationCache.endpoint?.(name,signal):null;let found=replacement?.length?replacement:trip.overrides?.[name]?[{name,xy:trip.overrides[name],tags:{},operator:''}]:await station(name,signal,StationMatch.context(trip).label==='国铁'?true:(typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label)?'japan':false);
    if(trip.timetable&&i>0&&i<names.length-1&&!trip.overrides?.[name]&&!trip._requiredRouteStops?.has(name)){found=found.filter(c=>!inactive(c.tags));if(!found.length){progress?.('历史途经站已停用：'+name+'，按现有铁路连接前后有效站点');continue}}
    groups.push(found);indices.push(i)}
   catch(e){if(e.stationMissing&&trip.timetable&&i>0&&i<names.length-1&&!trip._requiredRouteStops?.has(name))continue;throw e}
@@ -48,11 +48,22 @@ async function locate(names,trip,signal,progress){
    else{progress?.('历史途经站坐标与行程区域不符：'+names[indices[i]]+'，按现有铁路连接前后有效站点');groups.splice(i,1);indices.splice(i,1);anchors.forEach((a,j)=>{if(a>i)anchors[j]--})}
   }
  }
+ // Reject impossible endpoint matches before local/remote routing. Historical
+ // endpoint names must never silently become an unrelated overseas namesake.
+ if(china){for(const i of [0,groups.length-1]){
+  if(trip.overrides?.[names[indices[i]]])continue;
+  groups[i]=groups[i].filter(c=>c.xy[0]>=18&&c.xy[0]<=54&&c.xy[1]>=73&&c.xy[1]<=135);
+  const stops=trip._routingStops||trip.timetable?.stops,other=i===0?groups.length-1:0;
+  const km=Math.abs(Number(stops?.[indices[i]]?.mileage)-Number(stops?.[indices[other]]?.mileage));
+  const anchors=groups[other].filter(c=>c.stationId);
+  if(km>0&&anchors.length)groups[i]=groups[i].filter(c=>anchors.some(a=>Core.km(c.xy,a.xy)<=km*3+100));
+  if(!groups[i].length)throw Error('起终站坐标与国铁行程不符：'+names[indices[i]]+'；未采用异地同名站');
+ }}
  const chosen=StationMatch.joint(groups,trip);
  trip._routeStopIndices=indices;
  trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.light_rail!=='yes'&&c.tags?.monorail!=='yes'&&c.tags?.tram!=='yes'&&!/^(subway|light_rail|monorail|tram)$/.test(c.tags?.station||'')&&!/地下鉄|地铁|モノレール|ゆりかもめ|Metro|Subway|Monorail/i.test(c.operator));
  trip._localOperators=((typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label))?chosen.map(c=>c.tags?.operator||c.operator):undefined;
- trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy,operator:c.tags?.operator||c.operator}));
+ trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy,operator:c.tags?.operator||c.operator,replacement:c.replacement}));
  return chosen.map(c=>c.xy);
 }
 function validate(data,points,mainline=false){

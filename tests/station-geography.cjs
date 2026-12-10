@@ -26,6 +26,18 @@ async function run(){
  // Explicit user coordinates and endpoints must never be silently discarded.
  const manual={...trip,overrides:{松江:[31.005,121.229]}};await R.locate(names,manual);assert.equal(manual._routeStopIndices.length,4);
  const endpoint={...trip,from:'松江',to:'上海南',timetable:{stops:[{mileage:0},{mileage:26}]}};assert.equal((await R.locate(['松江','上海南'],endpoint)).length,2);
+ // Screenshot regression: an old endpoint must use the documented current
+ // railway destination, never Japan's Matsue or the removed old tracks.
+ for(const name of ['松江','松江北']){
+  const t={mode:'rail',from:'杭州东',to:name,raw:{班次:'K112'},time:{label:'2020-08-18'},timetable:{stops:[{station_name:'杭州东',mileage:0},{station_name:'嘉兴',mileage:86},{station_name:'嘉善',mileage:104},{station_name:name,mileage:140}]}};
+  const pts=await R.locate(['杭州东','嘉兴','嘉善',name],t),line=await R.route(pts,null,null,t);
+  assert.equal(t.to,name);assert.equal(t._matchedStations.at(-1).name,'上海松江');
+  assert(t._matchedStations.at(-1).replacement.source);assert.equal(t._routeSource,'本地铁路路网');assert.equal(routingCalls,0);
+  assert(vm.runInContext('RailQuality',c).length(line)>120);assert(vm.runInContext('RailQuality',c).length(line)<160);
+  console.log('K112 '+name+': '+vm.runInContext('RailQuality',c).length(line).toFixed(2)+' km; no external routing');
+ }
+ c.Services.json=async url=>/^https?:/.test(url)?[{name:'旧终点',railway:'station',latitude:35.464,longitude:133.064}]:original(url);
+ await assert.rejects(()=>R.locate(['杭州东','旧终点'],{from:'杭州东',to:'旧终点',raw:{班次:'K112'},timetable:{stops:[{mileage:0},{mileage:140}]}}),/起终站坐标/);
  console.log('PASS: unrelated historical namesakes rejected; current cached rail succeeds without external routing; plausible candidates and missing mileage preserved');
 }
 run().catch(e=>{console.error(e);process.exitCode=1});
