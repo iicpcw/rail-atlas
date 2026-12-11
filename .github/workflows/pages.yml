@@ -33,6 +33,17 @@ jobs:
             dist/data/station-history
           key: rail-network-${{ hashFiles('scripts/network-sources.json', 'scripts/extract-rail.cjs', 'scripts/extract-stations.cjs', 'scripts/build-networks.cjs', 'scripts/build-station-history.cjs', 'scripts/station-history-seeds.json', 'scripts/update-station-history.cjs') }}
           restore-keys: rail-network-
+      - name: Restore last published railway data when cache is unavailable
+        if: steps.rail-network.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 48541450616 --repo "$GITHUB_REPOSITORY" --name github-pages-1 --dir "$RUNNER_TEMP/published-rail"
+          mkdir -p "$RUNNER_TEMP/published-dist"
+          tar -xf "$RUNNER_TEMP/published-rail/artifact.tar" -C "$RUNNER_TEMP/published-dist"
+          mkdir -p dist/data
+          cp -a "$RUNNER_TEMP/published-dist/data/rail-networks" dist/data/
+          cp -a "$RUNNER_TEMP/published-dist/data/stations-japan" dist/data/
       - name: Prepare verified offline railway extracts
         if: steps.rail-network.outputs.cache-hit != 'true'
         env:
@@ -104,6 +115,7 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+
 
 
 
