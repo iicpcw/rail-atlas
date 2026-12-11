@@ -54,7 +54,11 @@ if(/京成|Keisei/i.test(pair+' '+carrier))return{label:'京成电铁',operator:
 if(/JRE|JR East|東日本旅客|东日本旅客/i.test(carrier)||/^(新桥|新橋|上野)\|(新桥|新橋|上野)$/.test(pair))return{label:'JR 东日本',operator:/JR.?East|東日本旅客|东日本旅客|JRE/i,center:[35.7,139.77]};
 if(/国铁|國鐵|铁路局|铁路集团|局集团|China Railway/i.test(carrier)||/嘉兴南|上海南/.test(pair)||/^[GDKTZYCSP]\d/i.test(t.raw?.['班次']||''))return{label:'国铁',operator:/中国铁路|中國鐵路|国铁|國鐵|China Railway|铁路局|局集团|铁路集团/i,center:/嘉兴南|上海南/.test(pair)?[31,121]:null};return{label:carrier,operator:null,center:null}}
 function rank(candidates,name,t){const ctx=context(t),anchor=t?._lastPoint||ctx.center;function score(c){return(ctx.operator?.test(c.operator)?1000:0)+(c.name===(aliases[name]||name)?100:0)-(anchor?Core.km(c.xy,anchor):0)}return [...candidates].sort((a,b)=>score(b)-score(a))}
+function profile(t={}){const text=[t.raw?.['班次'],t.raw?.['型号'],t.raw?.['线路']].filter(Boolean).join(' ').normalize('NFKC');return /のぞみ|ひかり|こだま|みずほ|さくら|つばめ|はやぶさ|はやて|やまびこ|なすの|とき|たにがわ|かがやき|はくたか|あさま|つるぎ|新幹線|新干线|\b(?:nozomi|hikari|kodama|shinkansen)\b/i.test(text)?'shinkansen':''}
 function joint(groups,trip){
+ if(/のぞみ|ひかり|こだま|nozomi|hikari|kodama/i.test(String(trip.raw?.['班次']||'')))groups=groups.map(g=>{const central=g.filter(c=>/東海旅客鉄道|JR Central/.test(c.operator||''));return central.length?central:g});
+ if(profile(trip)==='shinkansen')groups=groups.map(g=>{const hs=g.filter(c=>/新幹線|Shinkansen/i.test([c.tags?.network,c.tags?.name,c.tags?.railway].join(' '))||c.tags?.highspeed==='yes');return hs.length?hs:g});
+
  const ctx=context(trip),op=c=>String(c.tags?.['operator:wikidata']||c.tags?.operator||c.operator||'').split(';')[0].trim();
  const metro=c=>c.tags?.subway==='yes'||c.tags?.station==='subway';
  const family=c=>/旅客鉄道|\bJR\b|Japan Railway/i.test(op(c))?'JR':op(c);
@@ -72,7 +76,7 @@ function joint(groups,trip){
  let index=costs.indexOf(Math.min(...costs));const chosen=[groups.at(-1)[index]];for(let i=groups.length-2;i>=0;i--){index=previous[i][index];chosen.unshift(groups[i][index])}return chosen;
 }
 
-return{aliases,context,rank,names,learn,same,joint};})();
+return{aliases,context,rank,names,learn,same,joint,profile};})();
 if(typeof module!=='undefined')module.exports=StationMatch;
 
 ;
@@ -207,18 +211,18 @@ const RailNetworkCache=(()=>{
   let data;if(r.file.endsWith('.gz')){const control=new AbortController(),abort=()=>control.abort(),timer=setTimeout(abort,20000);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();try{const response=await fetch('data/rail-networks/'+r.file,{signal:control.signal});if(!response.ok)throw Error('铁路数据下载 HTTP '+response.status);data=await new Response(response.body.pipeThrough(new DecompressionStream('gzip'))).json()}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}else data=await Services.json('data/rail-networks/'+r.file,{signal,timeout:10000});
   if(!Array.isArray(data.elements))throw Error('铁路路网格式无效');await Services.write?.(key,data);return data;
  }
- async function lookup(points,signal,mainline=true){
+ async function lookup(points,signal,mainline=true,profile=''){
   try{
    if(!index){try{index=await Services.json('data/rail-networks/index.json',{signal,timeout:4000});await Services.write?.('rail-network-index:v1',index)}catch(e){if(signal?.aborted)throw e;index=await Services.read?.('rail-network-index:v1');if(!index)throw e}}
    const inside=(p,r)=>{const[s,w,n,e]=r.bounds;return p[0]>=s&&p[0]<=n&&p[1]>=w&&p[1]<=e};
    const valid=(index.regions||[]).filter(r=>/^[-a-z0-9]+\.json(?:\.gz)?$/.test(r.file)&&r.bounds?.length===4);
    if(!points.every(p=>valid.some(r=>inside(p,r))))return null;
    const south=Math.min(...points.map(p=>p[0]))-.25,north=Math.max(...points.map(p=>p[0]))+.25,west=Math.min(...points.map(p=>p[1]))-.25,east=Math.max(...points.map(p=>p[1]))+.25;
-   const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=mainline+':'+selected.map(r=>r.file).join('|');
+   const selected=valid.filter(r=>{const[s,w,n,e]=r.bounds;return n>=south&&s<=north&&e>=west&&w<=east}),key=profile+':'+mainline+':'+selected.map(r=>r.file).join('|');
    if(combined.has(key)){const hit=combined.get(key);combined.delete(key);combined.set(key,hit);return hit;}
    const all=[];for(const r of selected){if(!regions.has(r.file)){let job=inflight.get(r.file);if(!job||job.signal!==signal){job={signal,promise:load(r,signal)};inflight.set(r.file,job)}try{regions.set(r.file,await job.promise)}finally{if(inflight.get(r.file)===job)inflight.delete(r.file)}}for(const element of regions.get(r.file).elements)all.push(element);const recent=regions.get(r.file);regions.delete(r.file);regions.set(r.file,recent);while(regions.size>4)regions.delete(regions.keys().next().value)}
    // Shared OSM node IDs connect adjoining extracts; never join by coordinate proximity.
-   const seen=new Set(),elements=all.filter(w=>{if(mainline&&w.tags?.railway&&w.tags.railway!=='rail')return false;const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);while(combined.size>2)combined.delete(combined.keys().next().value);return elements;
+   const seen=new Set(),elements=all.filter(w=>{if(profile==='shinkansen'&&!(w.tags?.highspeed==='yes'||(w.tags?.gauge==='1435'&&/旅客鉄道|JR|Japan Railway/i.test(w.tags?.operator||''))||/新幹線|Shinkansen/i.test(w.tags?.name||'')))return false;if(mainline&&w.tags?.railway&&w.tags.railway!=='rail')return false;const k=w.nodes.join(',');if(seen.has(k))return false;seen.add(k);return true});combined.set(key,elements);while(combined.size>2)combined.delete(combined.keys().next().value);return elements;
   }catch(e){if(signal?.aborted)throw e}
   return null;
  }
@@ -365,6 +369,7 @@ async function locate(names,trip,signal,progress){
  trip._routeStopIndices=indices;
  trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.light_rail!=='yes'&&c.tags?.monorail!=='yes'&&c.tags?.tram!=='yes'&&!/^(subway|light_rail|monorail|tram)$/.test(c.tags?.station||'')&&!/地下鉄|地铁|モノレール|ゆりかもめ|Metro|Subway|Monorail/i.test(c.operator));
  trip._localOperators=((typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label))?chosen.map(c=>c.tags?.operator||c.operator):undefined;
+ if(StationMatch.profile?.(trip)==='shinkansen')trip._localOperators=undefined;
  trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy,operator:c.tags?.operator||c.operator,replacement:c.replacement,historicalEndpoint:c.historicalEndpoint||inactive(c.tags)}));
  return chosen.map(c=>c.xy);
 }
@@ -415,7 +420,7 @@ async function calculateRoute(points,signal,progress,trip={}){
  }
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
-  try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
+  try{const network=await RailNetworkCache.lookup(points,signal,mainline,StationMatch.profile?.(trip)||'');if(network){
    retiredLocalTried=trip._matchedStations?.some(s=>s.historicalEndpoint)||false;progress?.('本地铁路路网：联合匹配全程停站');
    for(const snapSlack of [.75,1.25]){try{
    if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
@@ -434,6 +439,7 @@ async function calculateRoute(points,signal,progress,trip={}){
    }
   }}catch(e){if(signal?.aborted)throw e}
  }
+ if(StationMatch.profile?.(trip)==='shinkansen')throw Error('新干线路网未能连通指定车站，未混用普通铁路');
  if(retiredLocalTried)throw Error('已尝试旧站现址及邻近连通轨道，尚未找到可用铁路路径；未向外部服务重复请求停用站');
  for(let i=1;i<points.length;i++){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
@@ -445,7 +451,7 @@ async function calculateRoute(points,signal,progress,trip={}){
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline,StationMatch.profile?.(trip)||'');if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
@@ -524,7 +530,7 @@ async function route(points,signal,progress,trip={}){
  if(signal?.aborted)throw Error('已停止');
  const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=(trip._routingStops||trip.timetable?.stops);
  const expected=indices.slice(1).map((n,i)=>{const km=Number(stops?.[n]?.mileage)-Number(stops?.[indices[i]]?.mileage);return km>0?km:0});
- const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null,trip._matchedStations?.map(s=>!!s.historicalEndpoint)||null]);
+ const key=JSON.stringify([StationMatch.profile?.(trip)||'',points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null,trip._matchedStations?.map(s=>!!s.historicalEndpoint)||null]);
  const hit=!trip._forceRegenerate&&routeResults.get(key);
  if(hit){routeResults.delete(key);routeResults.set(key,hit);trip._routeSource=hit.source;return hit.path}
  const pending=routePending.get(key);
@@ -805,7 +811,7 @@ async function locate(name,mode,trip){return (await locateMany([name],trip||{mod
 async function railNetwork(points,trip){const lat=points.map(p=>p[0]),lon=points.map(p=>p[1]),d=Math.max(...points.map(p=>Core.km(points[0],p)));if(d>900)throw Error('单段超过 900 km，请添加途经站分段查询');const margin=Math.max(.02,Math.min(1,d/600)),box=[Math.max(-85,Math.min(...lat)-margin),Math.max(-180,Math.min(...lon)-margin),Math.min(85,Math.max(...lat)+margin),Math.min(180,Math.max(...lon)+margin)],kinds=StationMatch.context(trip||{}).operator?'rail':'rail|light_rail|subway|monorail|tram|narrow_gauge';return overpass('way["railway"~"^('+kinds+')$"]["service"!~"^(yard|siding|spur)$"]('+box.join(',')+');out geom;')}
 async function railway(a,b,exactStart=false,startNodeId=null,trip=null,network=null){return Core.route(network||await railNetwork([a,b],trip),a,b,{exactStart,startNodeId})}
 
-async function generate(t){delete t.path;const invalid=TripCalendar.validate(t);if(invalid.length)throw Error(invalid.join('；'));delete t._lastPoint;t.error='';t.candidates=null;delete t.path;if(!t.from||!t.to)throw Error('缺少出发地或到达地');if(t.from===t.to&&!t.via.trim())throw Error('起终点相同，请提供环线途经站；航空起终机场不能相同');let names=[t.from,...(t.mode==='rail'?t.via.split(/[;；]/).map(s=>s.trim()).filter(Boolean):[]),t.to];t.routingNote='';if(t.mode==='rail'&&typeof StationHistory!=='undefined'){try{await StationHistory.prime([t.from,t.to],TripCalendar.kind(t)==='china'?'CN':'JP',t.time?.label,controller?.signal)}catch(e){if(controller?.signal.aborted)throw e}}t.timetable=null;t.routeBasis='OSM 网络推算';if(t.mode==='rail'){if(t.via.trim())t.routeBasis='人工途经站约束 + OSM';else if($('routing').value==='timetable'&&TripCalendar.kind(t)==='china'){try{tell('查询历史停站：'+(t.raw['班次']||'未填车次'));t.timetable=await Timetable.lookup(t,{signal:controller?.signal});names=t.timetable.names;t.routeBasis='历史停站约束 + OSM（参考）'}catch(e){t.routingNote='未使用时刻表：'+e.message}finally{}}if(cancel)throw Error('已停止')}if(typeof TrainRoutes!=='undefined'){names=TrainRoutes.apply(t,names);if(t._routeRule)t.routeBasis+=' · 经由 '+t._routeRule.via.join(' → ')}const routeKey=(TripCalendar.kind(t)==='japan'?'route:v12-japan:':'route:v12:')+($('routing').value==='overpass'?'overpass:':'brouter:')+JSON.stringify({names,history:typeof StationHistory!=='undefined'?StationHistory.revision():'',operator:StationMatch.context(t).label,overrides:t.overrides||{},version:t.timetable?.version||'',train:t.timetable?.train||'',routeRule:typeof TrainRoutes!=='undefined'?TrainRoutes.fingerprint(t):''});if(t.mode==='rail'){const saved=t._forceRegenerate?null:await Services.read(routeKey,30*86400000);if(saved){t.path=saved.path;t.nodeIds=saved.nodeIds;t.routeBasis=saved.routeBasis||t.routeBasis;t.status='已生成 · 复用缓存铁路轨迹';return}}const points=await locateMany(names,t);if(t.mode==='air'){if(Core.km(points[0],points.at(-1))<.001)throw Error('出发与到达机场坐标相同，无法生成航线');t.path=Core.ellipse(points[0],points.at(-1))}else if($('routing').value!=='overpass'){t.path=await RailService.route(points,controller?.signal,tell,t);delete t.nodeIds;t.routeBasis+=' · '+(t._routeSource||'铁路分段寻路');await Services.write(routeKey,{path:t.path,routeBasis:t.routeBasis})}else{let full=[],nodeIds=[];const shared=points.length>2&&Math.max(...points.map(p=>Core.km(points[0],p)))<100?await railNetwork(points,t):null;for(let i=1;i<points.length;i++){let leg=await railway(i===1?points[0]:full.at(-1),points[i],i>1,nodeIds.at(-1),t,shared);if(i>1&&leg.nodeIds?.[0]!==nodeIds.at(-1))throw Error('途经站轨道节点不连续，无法生成完整线路');full.push(...(i===1?leg:leg.slice(1)));nodeIds.push(...(i===1?leg.nodeIds:leg.nodeIds.slice(1)))}if(full.length<2)throw Error('无法得到有效轨迹，请核对起终站或途经站');t.path=full;t.nodeIds=nodeIds;await Services.write(routeKey,{path:full,nodeIds})}t.status=t.mode==='air'?'已生成 · 机场间椭圆弧线':'已拟合 · '+t.routeBasis;}
+async function generate(t){delete t.path;const invalid=TripCalendar.validate(t);if(invalid.length)throw Error(invalid.join('；'));delete t._lastPoint;t.error='';t.candidates=null;delete t.path;if(!t.from||!t.to)throw Error('缺少出发地或到达地');if(t.from===t.to&&!t.via.trim())throw Error('起终点相同，请提供环线途经站；航空起终机场不能相同');let names=[t.from,...(t.mode==='rail'?t.via.split(/[;；]/).map(s=>s.trim()).filter(Boolean):[]),t.to];t.routingNote='';if(t.mode==='rail'&&typeof StationHistory!=='undefined'){try{await StationHistory.prime([t.from,t.to],TripCalendar.kind(t)==='china'?'CN':'JP',t.time?.label,controller?.signal)}catch(e){if(controller?.signal.aborted)throw e}}t.timetable=null;t.routeBasis='OSM 网络推算';if(t.mode==='rail'){if(t.via.trim())t.routeBasis='人工途经站约束 + OSM';else if($('routing').value==='timetable'&&TripCalendar.kind(t)==='china'){try{tell('查询历史停站：'+(t.raw['班次']||'未填车次'));t.timetable=await Timetable.lookup(t,{signal:controller?.signal});names=t.timetable.names;t.routeBasis='历史停站约束 + OSM（参考）'}catch(e){t.routingNote='未使用时刻表：'+e.message}finally{}}if(cancel)throw Error('已停止')}if(typeof TrainRoutes!=='undefined'){names=TrainRoutes.apply(t,names);if(t._routeRule)t.routeBasis+=' · 经由 '+t._routeRule.via.join(' → ')}const routeKey=(TripCalendar.kind(t)==='japan'?'route:v12-japan:':'route:v12:')+($('routing').value==='overpass'?'overpass:':'brouter:')+JSON.stringify({names,profile:StationMatch.profile?.(t)||'',history:typeof StationHistory!=='undefined'?StationHistory.revision():'',operator:StationMatch.context(t).label,overrides:t.overrides||{},version:t.timetable?.version||'',train:t.timetable?.train||'',routeRule:typeof TrainRoutes!=='undefined'?TrainRoutes.fingerprint(t):''});if(t.mode==='rail'){const saved=t._forceRegenerate?null:await Services.read(routeKey,30*86400000);if(saved){t.path=saved.path;t.nodeIds=saved.nodeIds;t.routeBasis=saved.routeBasis||t.routeBasis;t.status='已生成 · 复用缓存铁路轨迹';return}}const points=await locateMany(names,t);if(t.mode==='air'){if(Core.km(points[0],points.at(-1))<.001)throw Error('出发与到达机场坐标相同，无法生成航线');t.path=Core.ellipse(points[0],points.at(-1))}else if($('routing').value!=='overpass'){t.path=await RailService.route(points,controller?.signal,tell,t);delete t.nodeIds;t.routeBasis+=' · '+(t._routeSource||'铁路分段寻路');await Services.write(routeKey,{path:t.path,routeBasis:t.routeBasis})}else{let full=[],nodeIds=[];const shared=points.length>2&&Math.max(...points.map(p=>Core.km(points[0],p)))<100?await railNetwork(points,t):null;for(let i=1;i<points.length;i++){let leg=await railway(i===1?points[0]:full.at(-1),points[i],i>1,nodeIds.at(-1),t,shared);if(i>1&&leg.nodeIds?.[0]!==nodeIds.at(-1))throw Error('途经站轨道节点不连续，无法生成完整线路');full.push(...(i===1?leg:leg.slice(1)));nodeIds.push(...(i===1?leg.nodeIds:leg.nodeIds.slice(1)))}if(full.length<2)throw Error('无法得到有效轨迹，请核对起终站或途经站');t.path=full;t.nodeIds=nodeIds;await Services.write(routeKey,{path:full,nodeIds})}t.status=t.mode==='air'?'已生成 · 机场间椭圆弧线':'已拟合 · '+t.routeBasis;}
 async function run(targets,{retry=false}={}){
  if(busy)return;busy=true;cancel=false;controller=new AbortController();$('stop').hidden=false;for(const id of ['file','sheet','routing'])$(id).disabled=true;
  try{render();let painted=Date.now();const update=()=>{if(Date.now()-painted>(trips.length>100?5000:500)){render();painted=Date.now()}};

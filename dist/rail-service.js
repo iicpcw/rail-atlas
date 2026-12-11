@@ -63,6 +63,7 @@ async function locate(names,trip,signal,progress){
  trip._routeStopIndices=indices;
  trip._railMainline=StationMatch.context(trip).label==='国铁'||chosen.every(c=>c.tags?.subway!=='yes'&&c.tags?.light_rail!=='yes'&&c.tags?.monorail!=='yes'&&c.tags?.tram!=='yes'&&!/^(subway|light_rail|monorail|tram)$/.test(c.tags?.station||'')&&!/地下鉄|地铁|モノレール|ゆりかもめ|Metro|Subway|Monorail/i.test(c.operator));
  trip._localOperators=((typeof TripCalendar!=='undefined'&&TripCalendar.kind(trip)==='japan')||/JR|京成/.test(StationMatch.context(trip).label))?chosen.map(c=>c.tags?.operator||c.operator):undefined;
+ if(StationMatch.profile?.(trip)==='shinkansen')trip._localOperators=undefined;
  trip._matchedStations=chosen.map((c,i)=>({input:names[indices[i]],name:c.name,osmId:c.osmId,xy:c.xy,operator:c.tags?.operator||c.operator,replacement:c.replacement,historicalEndpoint:c.historicalEndpoint||inactive(c.tags)}));
  return chosen.map(c=>c.xy);
 }
@@ -113,7 +114,7 @@ async function calculateRoute(points,signal,progress,trip={}){
  }
  // Solve platform choices jointly, including genuine reversals, before remote leg requests.
  if(typeof LocalRouter!=='undefined'&&typeof RailNetworkCache!=='undefined'){
-  try{const network=await RailNetworkCache.lookup(points,signal,mainline);if(network){
+  try{const network=await RailNetworkCache.lookup(points,signal,mainline,StationMatch.profile?.(trip)||'');if(network){
    retiredLocalTried=trip._matchedStations?.some(s=>s.historicalEndpoint)||false;progress?.('本地铁路路网：联合匹配全程停站');
    for(const snapSlack of [.75,1.25]){try{
    if(snapSlack>.75)progress?.('本地修正：扩大站区股道候选并校验全程');
@@ -132,6 +133,7 @@ async function calculateRoute(points,signal,progress,trip={}){
    }
   }}catch(e){if(signal?.aborted)throw e}
  }
+ if(StationMatch.profile?.(trip)==='shinkansen')throw Error('新干线路网未能连通指定车站，未混用普通铁路');
  if(retiredLocalTried)throw Error('已尝试旧站现址及邻近连通轨道，尚未找到可用铁路路径；未向外部服务重复请求停用站');
  for(let i=1;i<points.length;i++){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
@@ -143,7 +145,7 @@ async function calculateRoute(points,signal,progress,trip={}){
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal,mainline);if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline,StationMatch.profile?.(trip)||'');if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
@@ -222,7 +224,7 @@ async function route(points,signal,progress,trip={}){
  if(signal?.aborted)throw Error('已停止');
  const indices=trip._routeStopIndices||points.map((_,i)=>i),stops=(trip._routingStops||trip.timetable?.stops);
  const expected=indices.slice(1).map((n,i)=>{const km=Number(stops?.[n]?.mileage)-Number(stops?.[indices[i]]?.mileage);return km>0?km:0});
- const key=JSON.stringify([points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null,trip._matchedStations?.map(s=>!!s.historicalEndpoint)||null]);
+ const key=JSON.stringify([StationMatch.profile?.(trip)||'',points,trip._railMainline??(StationMatch.context(trip).label==='国铁'),trip._localOperators||null,expected,trip._routeRule?trip.timetable?.stops?.map(s=>s.mileage):null,trip._matchedStations?.map(s=>!!s.historicalEndpoint)||null]);
  const hit=!trip._forceRegenerate&&routeResults.get(key);
  if(hit){routeResults.delete(key);routeResults.set(key,hit);trip._routeSource=hit.source;return hit.path}
  const pending=routePending.get(key);
