@@ -76,6 +76,7 @@ jobs:
           node tests/station-geography.cjs
           node tests/station-history.cjs
           node tests/shinkansen.cjs
+          node tests/line-constraints.cjs
           node tests/worker-pool.cjs
           node tests/memory-bounds.cjs
           node tests/router-speed.cjs

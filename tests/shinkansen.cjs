@@ -8,4 +8,3 @@ async function run(names,kind,min,max,operator){let api=0;const c={module:{expor
  for(const route of [back,forward])for(let i=0;i<route.length;i+=20)assert(Math.min(...full.map(p=>Core.km(p,route[i])))<1,'Shared corridor differs by more than 1 km');
  console.log('PASS: Shinkansen both directions, no conventional railway fallback');
 })().catch(e=>{console.error(e);process.exitCode=1});
-

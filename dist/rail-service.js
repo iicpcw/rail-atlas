@@ -133,19 +133,19 @@ async function calculateRoute(points,signal,progress,trip={}){
    }
   }}catch(e){if(signal?.aborted)throw e}
  }
- if(StationMatch.profile?.(trip)==='shinkansen')throw Error('新干线路网未能连通指定车站，未混用普通铁路');
+ if(StationMatch.profile?.(trip))throw Error('指定线路未能连通车站；修复时已保留线路约束，未混用其他铁路');
  if(retiredLocalTried)throw Error('已尝试旧站现址及邻近连通轨道，尚未找到可用铁路路径；未向外部服务重复请求停用站');
  for(let i=1;i<points.length;i++){
   if(signal?.aborted)throw Error('已停止');if(Core.km(points[i-1],points[i])<.001)continue;
   progress?.('铁路分段寻路 '+i+'/'+(points.length-1));
-  const start=full.length?full.at(-1):points[i-1],pair=[start,points[i]],key='rail-leg:v5:'+mainline+':'+JSON.stringify(pair);
+  const start=full.length?full.at(-1):points[i-1],pair=[start,points[i]],key='rail-leg:v6:'+mainline+':'+JSON.stringify([pair,StationMatch.profile?.(trip)||'',trip._localOperators||null,(trip._routingStops||trip.timetable?.stops||[]).map(s=>[s.station_name,s.mileage]),trip._routeStopIndices||null]);
   let leg=trip._forceRegenerate?null:await Services.read(key,30*86400000);
   const stops=(trip._routingStops||trip.timetable?.stops),indices=trip._routeStopIndices||points.map((_,n)=>n),expected=stops?Number(stops[indices[i]]?.mileage)-Number(stops[indices[i-1]]?.mileage):0;
   const check=(path)=>{RailQuality.assess(path,pair,{expectedKm:expected>0?expected:0});merge(full,path,points[i-1]);return path};
   try{if(leg)check(leg)}catch{leg=null}
   // Validated local geometry is faster than repeating unsuccessful remote snaps.
   if(!leg&&typeof RailNetworkCache!=='undefined'){
-   try{const network=await RailNetworkCache.lookup(pair,signal,mainline,StationMatch.profile?.(trip)||'');if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
+   try{const network=await RailNetworkCache.lookup(pair,signal,mainline,StationMatch.profile?.(trip)||'');if(network){const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];for(const snapSlack of [.75,1.25]){try{leg=check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0,operators:trip._localOperators?.slice(i-1,i+1)},signal):Core.route(network,approach,pair[1],{snapSlack,exactStart:full.length>0,operators:trip._localOperators?.slice(i-1,i+1)}));break}catch(e){if(signal?.aborted)throw e}}if(leg)await Services.write(key,leg)}}catch(e){if(signal?.aborted)throw e}
   }
   if(!leg){
    const errors=[];
@@ -182,7 +182,7 @@ async function calculateRoute(points,signal,progress,trip={}){
      progress?.('自动修复铁路区间 '+i+'：读取现有轨道并在本机寻路');
      const margin=.12,box=[Math.min(...pair.map(p=>p[0]))-margin,Math.min(...pair.map(p=>p[1]))-margin,Math.max(...pair.map(p=>p[0]))+margin,Math.max(...pair.map(p=>p[1]))+margin];
      const approach=full.length?([...full].reverse().find(p=>Core.km(p,pair[0])>.8)||full[0]):pair[0];
-     const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0}));
+     const solve=async network=>check(typeof LocalRouter!=='undefined'?await LocalRouter.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0,operators:trip._localOperators?.slice(i-1,i+1)},signal):Core.route(network,approach,pair[1],{snapSlack:.75,exactStart:full.length>0,operators:trip._localOperators?.slice(i-1,i+1)}));
      for(const padding of [.12,.3]){
       if(leg)break;if(signal?.aborted)throw Error('已停止');
       const region=[box[0]-(padding-margin),box[1]-(padding-margin),box[2]+padding-margin,box[3]+padding-margin];
