@@ -1,8 +1,8 @@
 const TrainRoutes=(()=>{
 const storage='rail-atlas-route-rules:v1';
-// Confirmed route remains the default until superseded; no invented expiry date.
-const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:null,via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
-{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:null,via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
+// The December 28 renumbering ends built-in rules from the previous diagram.
+const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:'2026-12-27',via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
+{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:'2026-12-27',via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
 const norm=s=>String(s||'').trim().replace(/站$/,'');
 const date=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function valid(r){if(!r||!/^([A-Z]?\d+)(\/[A-Z]?\d+)*$/.test(r.train)||!r.from||!r.to||r.from===r.to||!Array.isArray(r.via)||!r.via.length||r.via.some(n=>typeof n!=='string'||!n.trim())||!date(r.start)||!date(r.end)||r.start>r.end)throw Error('请填写车次、起终站、有效日期范围及按顺序排列的经由站');return r}

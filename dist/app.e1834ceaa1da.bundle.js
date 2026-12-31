@@ -579,7 +579,7 @@ function markedClock(value){const s=String(value||'').trim();let offset=null;con
 function span(t){const start=t.time?.day;if(start==null)return{start:null,end:null,note:''};const raw=t.raw||{},arrival=markedClock(raw['到达时间']),departure=TripData.clock(raw['出发时间']),explicit=String(raw['到达日期']||'').trim();let end=start,note='';
  if(explicit){let parsed=TripData.date({'日期':explicit},String(new Date(start).getUTCFullYear()),t.arrivalCell,t.date1904).day;if(parsed!=null&&parsed<start&&/^\d{1,2}[月.\/-]\d{1,2}日?$/.test(explicit))parsed=TripData.date({'日期':explicit},String(new Date(start).getUTCFullYear()+1)).day;if(parsed==null||parsed<start)return{start,end:start,note:'到达日期无效或早于出发日期，日历暂按出发日显示'};end=parsed;note='按到达日期'}
  else if(arrival.offset!=null){if(arrival.offset>366)return{start,end:start,note:'跨日标记超过 366 天，请核对'};end=start+arrival.offset*DAY;note='按到达时间跨日标记'}
- else if(t.timetable?.stops?.length){const first=t.timetable.stops[0],last=t.timetable.stops.at(-1),da=TripData.clock(first.arrive_time),dd=TripData.clock(first.start_time);const startOffset=Number(first.arrive_day_diff)+(da&&dd&&dd.minutes<da.minutes?1:0),offset=Number(last.arrive_day_diff)-startOffset;if(Number.isFinite(offset)&&offset>=0){end=start+offset*DAY;note='跨日参考历史停站表'}else if(arrival.clock&&departure&&arrival.clock.minutes<departure.minutes){end=start+DAY;note='按到达时刻推定次日'}}
+ else if(t.timetable?.stops?.length){const first=t.timetable.stops[0],last=t.timetable.stops.at(-1),da=TripData.clock(first.arrive_time),dd=TripData.clock(first.start_time);const startOffset=Number(first.arrive_day_diff)+(da&&dd&&dd.minutes<da.minutes?1:0),offset=Number(last.arrive_day_diff)-startOffset;if(Number.isFinite(offset)&&offset>=0){end=start+offset*DAY;note=offset>0?'跨日参考历史停站表':''}else if(arrival.clock&&departure&&arrival.clock.minutes<departure.minutes){end=start+DAY;note='按到达时刻推定次日'}}
  else if(arrival.clock&&departure&&arrival.clock.minutes<departure.minutes){end=start+DAY;note=t.mode==='air'?'按时刻推定次日；跨时区航班请填写到达日期':'按到达时刻推定次日'}
  if(end-start>366*DAY)return{start,end:start,note:'行程跨日范围超过 366 天，请核对到达日期'};return{start,end,note};
 }
@@ -604,9 +604,19 @@ const node=document.createElement('div');node.className='route-cards';node.inner
 // Same-origin, immutable public timetable snapshots. Never use future data for a past trip.
 const TimetableCache=(()=>{
 const remote=typeof location!=='undefined'?'https://raw.githubusercontent.com/iicpcw/rail-atlas-data/main/':'';
+const switchDay='2026.12.28';
+let bundled;
+async function localIndex(signal){
+ if(!bundled){
+  const m=await Services.json('data/q1-2027.json',{signal,timeout:4000});
+  if(m.schema!==1||!m.snapshots?.length)throw Error('缺少调图数据');
+  bundled=m.snapshots;
+ }
+ return bundled;
+}
 let catalog;const books=new Map(),pending=new Map();
 async function index(signal){
- if(!catalog){let origin=remote,value;try{value=await Services.json(origin+'data/timetables/index.json',{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;origin='';value=await Services.json('data/timetables/index.json',{signal,timeout:5000})}if(value.schema!==1||!Array.isArray(value.snapshots))throw Error('时刻表缓存索引无效');let history={snapshots:[]};try{history=await Services.json(origin+'data/timetable-history/index.json',{signal,timeout:5000});if(history.schema!==1||!Array.isArray(history.snapshots))history={snapshots:[]}}catch(e){if(signal?.aborted)throw e}catalog={...value,bulkCount:value.snapshots.length,historyRecords:history.snapshots.reduce((n,s)=>n+s.schedules,0),snapshots:[...value.snapshots.map(s=>({...s,origin})),...history.snapshots.map(s=>({...s,origin}))]}}
+ if(!catalog){let origin=remote,value;try{value=await Services.json(origin+'data/timetables/index.json',{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;origin='';value=await Services.json('data/timetables/index.json',{signal,timeout:5000});if(!value.snapshots?.length)value={...value,snapshots:await localIndex(signal)}}if(value.schema!==1||!Array.isArray(value.snapshots))throw Error('时刻表缓存索引无效');let history={snapshots:[]};try{history=await Services.json(origin+'data/timetable-history/index.json',{signal,timeout:5000});if(history.schema!==1||!Array.isArray(history.snapshots))history={snapshots:[]}}catch(e){if(signal?.aborted)throw e}catalog={...value,bulkCount:value.snapshots.length,historyRecords:history.snapshots.reduce((n,s)=>n+s.schedules,0),snapshots:[...value.snapshots.map(s=>({...s,origin})),...history.snapshots.map(s=>({...s,origin}))]}}
  return catalog;
 }
 async function book(item,signal){
@@ -618,7 +628,14 @@ async function book(item,signal){
   signal?.addEventListener('abort',abort,{once:true});
   try{
    if(!/^[a-f0-9]{64}\.json\.gz$/.test(item.file))throw Error('时刻表文件名无效');
-   const base=item.base==='data/timetable-history/'?item.base:'data/timetables/';const r=await fetch((item.origin===remote?remote:'')+base+item.file,{signal:controller.signal});if(!r.ok)throw Error('本站时刻表 HTTP '+r.status);
+   const base=item.base==='data/timetable-history/'?item.base:'data/timetables/';let r;
+   try{
+    r=await fetch((item.origin===remote?remote:'')+base+item.file,{signal:controller.signal});
+    if(!r.ok)throw Error('HTTP '+r.status);
+   }catch(e){
+    if(!remote||item.origin===remote||controller.signal.aborted)throw e;
+    r=await fetch(remote+base+item.file,{signal:controller.signal});
+   }if(!r.ok)throw Error('本站时刻表 HTTP '+r.status);
    const bytes=await r.arrayBuffer(),stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
    const data=await new Response(stream).arrayBuffer();
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -634,7 +651,9 @@ function select(data,train,trip,section){
  for(const id of ids){
   const record=data.records[id];if(!record)continue;
   const stops=record.stops.map((s,i)=>({station_name:s[0],arrive_time:s[1],start_time:s[2],arrive_day_diff:s[3],start_day_diff:s[4]??s[3],station_no:i+1,anomaly:s[5]||false,mileage:s[6]}));
-  try{const selected=section(stops,trip.from,trip.to,trip.time.departure),boardingDay=selected[0].start_day_diff||0,originDay=new Date(Date.parse(trip.time.label+'T00:00:00Z')-boardingDay*86400000).toISOString().slice(0,10).replaceAll('-','');matches.push({record,stops:selected,exactDate:record.dates?.includes(originDay)||false})}catch{}
+  try{const selected=section(stops,trip.from,trip.to,trip.time.departure),boardingDay=selected[0].start_day_diff||0,originDay=new Date(Date.parse(trip.time.label+'T00:00:00Z')-boardingDay*86400000).toISOString().slice(0,10).replaceAll('-','');const exactDate=record.dates?.includes(originDay)||false;
+   if(record.dates?.length&&!exactDate&&trip.time.label>='2026-12-27')continue;
+   matches.push({record,stops:selected,exactDate,originDay})}catch{}
  }
  let found=matches.some(m=>m.exactDate)?matches.filter(m=>m.exactDate):matches;
  if(found.length>1&&trip.time.departure){const timed=found.filter(m=>m.stops[0].start_time===trip.time.departure);if(timed.length)found=timed}
@@ -643,16 +662,28 @@ function select(data,train,trip,section){
  return unique.values().next().value||null;
 }
 async function lookup(trip,train,section,{signal,knownVersions=[]}={}){
- const meta=await index(signal),day=trip.time.label.replaceAll('-','.');
- const available=meta.snapshots.filter(s=>s.date<=day&&(!s.codes||[train,...train.split('/')].some(c=>s.codes.includes(c)))).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+ const day=trip.time.label.replaceAll('-','.');
+ let snapshots;
+ if(day>='2026.12.27'&&day<='2027.03.31'&&remote){
+  try{snapshots=await localIndex(signal)}catch(e){if(signal?.aborted)throw e}
+ }
+ snapshots??=(await index(signal)).snapshots;
+ const available=snapshots.filter(s=>s.date<=day&&(!s.codes||[train,...train.split('/')].some(c=>s.codes.includes(c)))).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
  if(!available.length)return null;
- // A newer known snapshot must not silently be replaced by an older cached one.
  const newest=knownVersions.filter(v=>v<=day).sort().at(-1);
- if(newest&&newest>available[0].date)return null;
  const date=available[0].date;
- for(const item of available.filter(s=>s.date===date)){
+ // A newer version can only be bridged by an explicit calendar entry for the train's origin day.
+ const newer=newest&&newest>date;
+ if(newer&&date<switchDay)return null;
+ for(const item of available){
+  const overnight=day>=switchDay&&day<='2026.12.30'&&item.date==='2026.12.27';
+  if(item.date!==date&&!overnight)continue;
+  if(day>=switchDay&&item.date<switchDay&&!overnight)continue;
   const data=await book(item,signal),hit=select(data,train,trip,section);
-  if(hit)return {version:item.date,train:hit.record.codes.join('/'),stops:hit.stops,names:hit.stops.map(s=>s.station_name),source:item.source+' · GitHub 缓存 '+item.date+'（快照参考，不保证当日开行）'};
+  if(!hit||(newer&&!hit.exactDate))continue;
+  if((item.date>=switchDay)!==(hit.originDay>='20261228'))continue;
+  if(overnight&&!hit.exactDate)continue;
+  return {version:item.date,train:hit.record.codes.join('/'),stops:hit.stops,names:hit.stops.map(s=>s.station_name),source:item.source+' · '+item.date+(hit.exactDate?' · 已匹配始发日期':' · 快照参考')};
  }
  return null;
 }
@@ -668,9 +699,12 @@ const cache=new Map();let knownVersions;
 function versionFor(versions,day){return versions.filter(v=>/^\d{4}\.\d{2}\.\d{2}$/.test(v)&&v.replaceAll('.','-')<=day).sort().at(-1)||null}
 function sameStation(a,b){return typeof StationMatch!=='undefined'?StationMatch.same(a,b):a===b}
 function section(stops,from,to,depart){const found=[];for(let i=0;i<stops.length;i++)if(sameStation(stops[i].station_name,from))for(let j=i+1;j<stops.length;j++)if(sameStation(stops[j].station_name,to))found.push(stops.slice(i,j+1));if(!found.length)throw Error('快照停站表不包含该方向的起终站');let selected=found;if(found.length>1&&depart)selected=found.filter(s=>s[0].start_time===depart);if(selected.length!==1)throw Error('同一车次有多个符合区间，请核对途经站');if(selected[0].some(s=>s.anomaly))throw Error('历史时刻表存在异常标记，请人工核对');return selected[0]}
-async function get(path,signal){if(signal?.aborted)throw Error('已停止');if(cache.has(path))return cache.get(path);const svc=typeof Services!=='undefined'?Services:null,key='timetable:'+path,age=path.endsWith('/versions')?86400000:Infinity;let hit=svc?await svc.read(key,age):null;if(hit){cache.set(path,hit);return hit}try{let d;if(svc)d=await svc.json('https://api.raillog.top'+path,{signal,timeout:8000});else{const c=new AbortController(),abort=()=>c.abort(),timer=setTimeout(abort,8000);signal?.addEventListener('abort',abort,{once:true});try{const r=await fetch('https://api.raillog.top'+path,{signal:c.signal});if(!r.ok)throw Error('时刻表服务返回 '+r.status);d=await r.json()}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}cache.set(path,d);if(svc)await svc.write(key,d);return d}catch(e){if(signal?.aborted)throw e;if(svc&&path.endsWith('/versions')){const d=await svc.json('data/timetable-versions.json',{signal});cache.set(path,d);return d}throw e}}
+async function get(path,signal){if(signal?.aborted)throw Error('已停止');if(cache.has(path))return cache.get(path);const svc=typeof Services!=='undefined'?Services:null,key=(path.endsWith('/versions')?'timetable:2027q1:':'timetable:')+path,age=path.endsWith('/versions')?86400000:Infinity;let hit=svc?await svc.read(key,age):null;if(hit){cache.set(path,hit);return hit}try{let d;if(svc)d=await svc.json('https://api.raillog.top'+path,{signal,timeout:8000});else{const c=new AbortController(),abort=()=>c.abort(),timer=setTimeout(abort,8000);signal?.addEventListener('abort',abort,{once:true});try{const r=await fetch('https://api.raillog.top'+path,{signal:c.signal});if(!r.ok)throw Error('时刻表服务返回 '+r.status);d=await r.json()}finally{clearTimeout(timer);signal?.removeEventListener('abort',abort)}}cache.set(path,d);if(svc)await svc.write(key,d);return d}catch(e){if(signal?.aborted)throw e;if(svc&&path.endsWith('/versions')){const d=await svc.json('data/timetable-versions.json',{signal});cache.set(path,d);return d}throw e}}
 
-async function lookup(t,{signal}={}){if(t.time?.day==null)throw Error('未提供完整日期，将按 OSM 网络生成（不套用当前车次停站）');const train=String(t.raw['班次']||'').trim().toUpperCase();if(!/^[A-Z]?\d+(?:\/[A-Z]?\d+)*$/.test(train))throw Error('未填写可查询的中国铁路车次号');if(typeof TimetableCache!=='undefined'){try{const known=knownVersions||(knownVersions=await Services.json('data/timetable-versions.json',{signal,timeout:5000}));const hit=await TimetableCache.lookup(t,train,section,{signal,knownVersions:known});if(hit)return hit}catch(e){if(signal?.aborted)throw e;if(e.message.includes('多个不同停站'))throw e}}const versions=await get('/api/train-timetables/versions',signal),version=versionFor(versions,t.time.label);if(!version)throw Error('没有不晚于行程日期的时刻表快照');const data=await get('/api/train-timetables?'+new URLSearchParams({trainNumber:train,version}),signal);let stops;try{stops=section(data.stops||[],t.from,t.to,t.time.departure)}catch(e){if(!e.message.includes('不包含')||typeof RailService==='undefined')throw e;await Promise.all([RailService.station(t.from,signal),RailService.station(t.to,signal)]);stops=section(data.stops||[],t.from,t.to,t.time.departure)}return{version,train:data.train_codes||train,stops,names:stops.map(s=>s.station_name),source:'RailLog 历史快照 '+version+'（参考，不保证当日实际开行）'}}
+async function lookup(t,{signal}={}){if(t.time?.day==null)throw Error('未提供完整日期，将按 OSM 网络生成（不套用当前车次停站）');const train=String(t.raw['班次']||'').trim().toUpperCase();if(!/^[A-Z]?\d+(?:\/[A-Z]?\d+)*$/.test(train))throw Error('未填写可查询的中国铁路车次号');if(typeof TimetableCache!=='undefined'){try{const known=knownVersions||(knownVersions=await Services.json('data/timetable-versions.json',{signal,timeout:5000}));const hit=await TimetableCache.lookup(t,train,section,{signal,knownVersions:known});if(hit)return hit}catch(e){if(signal?.aborted)throw e;if(e.message.includes('多个不同停站'))throw e}}const versions=await get('/api/train-timetables/versions',signal),version=versionFor([...versions,...(knownVersions||[])],t.time.label);
+ // RailLog still used the previous diagram through its Dec 31 snapshot.
+ if(t.time.label>='2026-12-28'&&(!version||version<'2027.01.03'))throw Error('调图后未找到匹配的停站方案');
+ if(!version)throw Error('没有不晚于行程日期的时刻表快照');const data=await get('/api/train-timetables?'+new URLSearchParams({trainNumber:train,version}),signal);let stops;try{stops=section(data.stops||[],t.from,t.to,t.time.departure)}catch(e){if(!e.message.includes('不包含')||typeof RailService==='undefined')throw e;await Promise.all([RailService.station(t.from,signal),RailService.station(t.to,signal)]);stops=section(data.stops||[],t.from,t.to,t.time.departure)}return{version,train:data.train_codes||train,stops,names:stops.map(s=>s.station_name),source:'RailLog 历史快照 '+version+'（参考，不保证当日实际开行）'}}
 async function archive(trips,{signal,onProgress=()=>{}}={}){const trains=[...new Set(trips.filter(t=>t.mode==='rail').map(t=>String(t.raw['班次']||'').trim().toUpperCase()).filter(n=>/^[A-Z]?\d+(?:\/[A-Z]?\d+)*$/.test(n)))];if(!trains.length)throw Error('没有可缓存的中国铁路车次号');const all=await get('/api/train-timetables/versions',signal),today=new Date().toISOString().slice(0,10).replaceAll('-','.');const years=new Map();for(const v of [...all].sort())if(v>='2019.01.01'&&v<=today)years.set(v.slice(0,4),v);const versions=new Set(years.values());for(const t of trips)if(t.time?.day!=null){const v=versionFor(all,t.time.label);if(v)versions.add(v)}let done=0,ok=0,missing=0,errors=0,total=trains.length*versions.size;for(const train of trains)for(const version of versions){if(signal?.aborted)throw Error('已停止缓存');onProgress({done,total,train,version,ok,missing,errors});try{const data=await get('/api/train-timetables?'+new URLSearchParams({trainNumber:train,version}),signal);if(data.stops?.length)ok++;else missing++}catch(e){if(signal?.aborted)throw e;errors++}done++}return{done,total,ok,missing,errors}}
 function release(){cache.clear()}
 return{versionFor,section,lookup,archive,release};})();
@@ -680,9 +714,9 @@ if(typeof module!=='undefined')module.exports=Timetable;
 // train-routes.js
 const TrainRoutes=(()=>{
 const storage='rail-atlas-route-rules:v1';
-// Confirmed route remains the default until superseded; no invented expiry date.
-const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:null,via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
-{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:null,via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
+// The December 28 renumbering ends built-in rules from the previous diagram.
+const builtins=[{id:'d932-coastal-2026',train:'D932',from:'深圳北',to:'杭州东',start:'2026-06-02',end:'2026-12-27',via:['潮汕','温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'},
+{id:'d932-chaoshan-2026',train:'D932',from:'潮汕',to:'杭州东',start:'2026-06-02',end:'2026-12-27',via:['温州南','台州西','宁海','宁波','余姚北','绍兴北'],source:'用户确认的近半年经由',confirmed:'2026-12-06'}];
 const norm=s=>String(s||'').trim().replace(/站$/,'');
 const date=s=>/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 function valid(r){if(!r||!/^([A-Z]?\d+)(\/[A-Z]?\d+)*$/.test(r.train)||!r.from||!r.to||r.from===r.to||!Array.isArray(r.via)||!r.via.length||r.via.some(n=>typeof n!=='string'||!n.trim())||!date(r.start)||!date(r.end)||r.start>r.end)throw Error('请填写车次、起终站、有效日期范围及按顺序排列的经由站');return r}
@@ -781,7 +815,7 @@ $('calendarAll').onclick=()=>{selectedDay='';render();fit()};$('calendarUnknown'
 
 function failedTargets(){return trips.filter(t=>t.generationAttempted&&t.error)}
 function renderRetry(){const n=failedTargets().length;$('retryFailed').hidden=!n;$('retryFailed').disabled=busy||!n;$('retryFailed').textContent='重试失败行程（'+n+'）'}
-function render(){renderRetry();renderCalendar();mapPopup?.remove();let list=visible();$('count').textContent=list.length===trips.length?trips.length:list.length+'/'+trips.length;$('total').innerHTML=list.length+'<small> 段</small>';$('done').innerHTML=list.filter(t=>t.path&&t.selected!==false).length+'<small> 段</small>';let ds=list.map(t=>Number(t.raw['里程'])).filter(v=>Number.isFinite(v)&&v>0);$('distance').innerHTML=(ds.length?Math.round(ds.reduce((a,b)=>a+b,0)).toLocaleString():'—')+'<small> km</small>';for(const id of ['run','runSelected','runRail','runAir'])$(id).disabled=!trips.length||busy;$('list').innerHTML=list.length?list.map(t=>`<div class="trip" data-id="${t.id}"><input type="checkbox" class="trip-check" data-select="${t.id}" aria-label="显示并选择 ${esc(t.from)} 到 ${esc(t.to)}" ${t.selected!==false?'checked':''}><strong>${t.mode==='air'?'✈':'▤'} ${esc(t.from||'缺少出发地')} <span style="color:#a8b4aa">→</span> ${esc(t.to||'缺少到达地')}</strong><small>${esc(t.time?.label||t.raw['日期'])} ${esc(t.time?.departure||'')} · ${esc(t.raw['班次']||'未填班次')} · ${esc(t.sheet)} #${t.row}</small><small class="${t.error?'bad':''}">${esc([t.error||t.status||'待生成',t.time?.note,TripCalendar.span(t).note,t.routingNote].filter(Boolean).join(' · '))}</small></div>`).join(''):'<div class="empty"><span>⌁</span><h3>'+(trips.length?'没有符合筛选条件的行程':'暂无行程')+'</h3><p>导入后显示行程与匹配结果。</p></div>';draw()}
+function render(){renderRetry();renderCalendar();mapPopup?.remove();let list=visible();if(typeof Dashboard!=='undefined')Dashboard.update(list);$('count').textContent=list.length===trips.length?trips.length:list.length+'/'+trips.length;$('total').innerHTML=list.length+'<small> 段</small>';$('done').innerHTML=list.filter(t=>t.path&&t.selected!==false).length+'<small> 段</small>';let ds=list.map(t=>Number(t.raw['里程'])).filter(v=>Number.isFinite(v)&&v>0);$('distance').innerHTML=(ds.length?Math.round(ds.reduce((a,b)=>a+b,0)).toLocaleString():'—')+'<small> km</small>';for(const id of ['run','runSelected','runRail','runAir'])$(id).disabled=!trips.length||busy;$('list').innerHTML=list.length?list.map(t=>`<div class="trip" data-id="${t.id}"><input type="checkbox" class="trip-check" data-select="${t.id}" aria-label="显示并选择 ${esc(t.from)} 到 ${esc(t.to)}" ${t.selected!==false?'checked':''}><strong>${t.mode==='air'?'✈':'▤'} ${esc(t.from||'缺少出发地')} <span style="color:#a8b4aa">→</span> ${esc(t.to||'缺少到达地')}</strong><small>${esc(t.time?.label||t.raw['日期'])} ${esc(t.time?.departure||'')} · ${esc(t.raw['班次']||'未填班次')} · ${esc(t.sheet)} #${t.row}</small><small class="${t.error?'bad':''}">${esc([t.error||t.status||'待生成',t.time?.note,TripCalendar.span(t).note,t.routingNote].filter(Boolean).join(' · '))}</small></div>`).join(''):'<div class="empty"><span>⌁</span><h3>'+(trips.length?'没有符合筛选条件的行程':'暂无行程')+'</h3><p>导入后显示行程与匹配结果。</p></div>';draw()}
 function tell(s){$('status').textContent=s}
 function modal(html){$('detail').innerHTML=html;$('dialog').showModal()}
 $('close').onclick=()=>$('dialog').close();$('fit').onclick=()=>fit();$('filter').onchange=render;$('search').oninput=render;$('list').onclick=e=>{if(e.target.matches?.('[data-select]'))return;let el=e.target.closest('[data-id]');if(el)showTrip(trips.find(t=>t.id===Number(el.dataset.id)))};
@@ -851,7 +885,7 @@ $('clear').onclick=()=>{if(busy)return tell('请先停止正在进行的生成�
 
 $('archive').onclick=async()=>{if(busy||!trips.length)return tell('请先导入行程，且等待当前任务完成');busy=true;cancel=false;controller=new AbortController();$('stop').hidden=false;for(const id of ['file','sheet','routing','archive'])$(id).disabled=true;render();try{const r=await Timetable.archive(trips,{signal:controller.signal,onProgress:p=>tell('历史缓存 '+p.done+'/'+p.total+' · '+p.train+' · '+p.version)});tell('历史缓存完成：'+r.ok+' 份有停站表，'+r.missing+' 份无此车次，'+r.errors+' 份查询失败。按年代表快照及行程日期缓存，并非所有日期全量数据。')}catch(e){tell(e.message)}finally{busy=false;$('stop').hidden=true;for(const id of ['file','sheet','routing','archive'])$(id).disabled=false;render()}};
 
-$('cacheInfo').onclick=async()=>{try{const m=await TimetableCache.index(),years=new Map();for(const s of m.snapshots){const y=s.date.slice(0,4),v=years.get(y)||{versions:0,max:0};v.versions++;v.max=Math.max(v.max,s.trains);years.set(y,v)}modal('<h2>本站时刻表缓存</h2><p>已保存 '+(m.bulkCount||m.snapshots.length)+' 份批量快照，另补充 '+(m.historyRecords||0)+' 条历史时刻记录。全量后台下载已停止；未收录车次按需查询历史接口。未完成的版本不计为全量。生成时按需读取对应快照。</p><ul>'+[...years].map(([y,v])=>'<li>'+esc(y)+' 年：'+v.versions+' 个快照，单份缓存最多 '+v.max+' 个车次号（含换号）。</li>').join('')+'</ul><p>尚未取得批量缓存的年份：'+esc((m.missingYears||[]).join('、')||'无')+'。未命中已保存快照的车次按需查询 RailLog，并缓存在本机。</p><p>快照是采集时的停站表，不保证历史某一天实际开行；部分源文件本身可能不完整。不会用晚于行程日期的快照替代。</p><p>来源：<a href="https://github.com/wj0575/RailRhythm12306" target="_blank" rel="noreferrer">RailRhythm12306</a>；<a href="https://github.com/wensimehrp/chinese-railway-gtfs" target="_blank" rel="noreferrer">Chinese Railway GTFS · CC BY 4.0</a>。</p>')}catch(e){tell('无法读取本站缓存清单：'+e.message)}};
+$('cacheInfo').onclick=async()=>{try{const m=await TimetableCache.index(),years=new Map();for(const s of m.snapshots){const y=s.date.slice(0,4),v=years.get(y)||{versions:0,max:0};v.versions++;v.max=Math.max(v.max,s.trains);years.set(y,v)}modal('<h2>本站时刻表缓存</h2><p>已保存 '+(m.bulkCount||m.snapshots.length)+' 份批量快照，另补充 '+(m.historyRecords||0)+' 条历史时刻记录。2026 年 12 月 28 日起使用调整后的车次号，按始发日期核对跨日行程。未收录车次按需查询。</p><ul>'+[...years].map(([y,v])=>'<li>'+esc(y)+' 年：'+v.versions+' 个快照，单份缓存最多 '+v.max+' 个车次号（含换号）。</li>').join('')+'</ul><p>尚未取得批量缓存的年份：'+esc((m.missingYears||[]).join('、')||'无')+'。未命中已保存快照的车次按需查询 RailLog，并缓存在本机。</p><p>快照是采集时的停站表，不保证历史某一天实际开行；部分源文件本身可能不完整。不会用晚于行程日期的快照替代。</p><p>来源：<a href="https://github.com/wj0575/RailRhythm12306" target="_blank" rel="noreferrer">RailRhythm12306</a>；<a href="https://github.com/wensimehrp/chinese-railway-gtfs" target="_blank" rel="noreferrer">Chinese Railway GTFS · CC BY 4.0</a>。</p>')}catch(e){tell('无法读取本站缓存清单：'+e.message)}};
 
 
 ;
@@ -865,7 +899,6 @@ $('routeRules').onclick=()=>{
  modal('<h2>列车经由规则</h2><p>补充营业时刻表未列出的经由站。按车次、方向和日期匹配，保存在本机；不改变营业停站或行程段数。请按顺序填写完整区间内的营业停站及经由站。</p><label>车次<input id="ruleTrain" placeholder="D932"></label><label>出发站<input id="ruleFrom"></label><label>到达站<input id="ruleTo"></label><label>生效日期<input id="ruleStart" type="date"></label><label>截止日期<input id="ruleEnd" type="date"></label><label>中间经由站（按顺序，以分号分隔）<input id="ruleVia" placeholder="宁波;余姚北;绍兴北"></label><p id="ruleError"></p><button id="saveRouteRule" class="primary">保存规则</button><h3>已配置规则</h3>'+TrainRoutes.list().map(r=>'<p>'+esc(r.train+' · '+r.from+' → '+r.to+' · '+r.start+' 至 '+(r.end||'后续沿用，调图时更新'))+'<br>'+esc(r.via.join(' → '))+'<br>'+esc(r.source)+'</p>').join(''));
  $('saveRouteRule').onclick=()=>{try{if(busy)throw Error('请等待当前生成结束');const r=TrainRoutes.save({train:$('ruleTrain').value,from:$('ruleFrom').value,to:$('ruleTo').value,start:$('ruleStart').value,end:$('ruleEnd').value,via:$('ruleVia').value.split(/[;；]/).map(s=>s.trim()).filter(Boolean)});for(const t of trips)if(t.mode==='rail'&&String(t.raw['班次']).trim().toUpperCase()===r.train&&t.from===r.from&&t.to===r.to&&t.time?.label>=r.start&&t.time?.label<=r.end){delete t.path;t.error='';t.status='经由规则已更新，待重新生成'}$('dialog').close();render();tell('经由规则已保存；点击生成全部或生成勾选重新生成匹配行程')}catch(e){$('ruleError').textContent=e.message}};
 };
-$('toggleSidebar').onclick=()=>{const collapsed=document.body.classList.toggle('sidebar-collapsed');$('toggleSidebar').setAttribute('aria-expanded',String(!collapsed));setTimeout(()=>map.resize(),220)};
 let shareURL=null;
 $('share').onclick=async()=>{
  if(busy)return tell('请等待生成完成再分享');
@@ -894,6 +927,97 @@ const ManualEntry=(()=>{
 })();
 if(typeof document!=='undefined')$('addTrip').onclick=ManualEntry.open;
 if(typeof module!=='undefined')module.exports=ManualEntry;
+
+;
+// dashboard.js
+const Dashboard=(()=>{
+ if(typeof window==='undefined'||!document.querySelectorAll)return {update(){}};
+ const body=document.body,narrow=matchMedia('(max-width: 900px)');
+ const buttons=q=>Array.from(document.querySelectorAll(q));
+ const views=buttons('.viewbar [data-view]'),filters=buttons('[data-filter]');
+ const labels={overview:'行程概览',list:'行程列表',dates:'行程日历'};
+ function sidebar(open){
+  body.classList.toggle('sidebar-collapsed',!open);
+  $('toggleSidebar').setAttribute('aria-expanded',String(open));
+  $('sidebar').inert=!open;
+  requestAnimationFrame(()=>map.resize());
+ }
+ function view(name){
+  body.dataset.view=name;
+  $('current').textContent=$('heading').textContent=labels[name];
+  views.forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.view===name)));
+  $('overview').classList.toggle('active',name==='overview');
+  $('dates').classList.toggle('active',name==='dates');
+  if(name==='dates')$('calendarPanel').open=true;
+  if(name!=='overview')body.classList.remove('wide');
+  filters.forEach(b=>b.classList.toggle('active',name==='list'&&$('filter').value===b.dataset.filter));
+  $('wide').title=body.classList.contains('wide')?'退出全屏地图':'全屏地图';
+  if(narrow.matches)sidebar(false);
+  requestAnimationFrame(()=>map.resize());
+ }
+ function plot(id,values){
+  const peak=Math.max(1,...values);
+  let dots='';
+  for(let x=0;x<20;x++){
+   const v=values[x]||0,n=Math.ceil(v*5/peak);
+   for(let y=0;y<Math.max(1,n);y++)dots+='<circle cx="'+(3+x*6)+'" cy="'+(25-5*y)+'" r="1.45" fill="'+(n?'currentColor':'#d9d9df')+'"/>';
+  }
+  $(id).innerHTML=dots;
+ }
+ function update(rows){
+  const counts={all:trips.length,rail:0,air:0,error:0};
+  for(const t of trips){counts[t.mode]++;if(t.error)counts.error++}
+  for(const b of filters){
+   $('num-'+b.dataset.filter).textContent=counts[b.dataset.filter];
+   b.classList.toggle('active',b.dataset.filter===$('filter').value&&body.dataset.view==='list');
+  }
+  const daily=new Map();
+  for(const t of rows){
+   if(t.time?.day==null)continue;
+   const day=t.time.label,a=daily.get(day)||[0,0,0];
+   a[0]++;if(t.path&&t.selected!==false)a[1]++;a[2]+=Math.max(0,Number(t.raw['里程'])||0);
+   daily.set(day,a);
+  }
+  const days=[...daily.keys()].sort();
+  $('range').textContent=selectedDay==='unknown'?'无日期行程':selectedDay||(days.length>1?days[0]+' — '+days.at(-1):days[0]||'全部日期');
+  $('dateFilter').hidden=!selectedDay;
+  $('dateFilter').textContent=selectedDay==='unknown'?'无日期行程':selectedDay;
+  const groups=Array.from({length:3},()=>Array(20).fill(0));
+  days.forEach((day,i)=>daily.get(day).forEach((v,k)=>groups[k][Math.floor(i*20/days.length)]+=v));
+  ['total','done','distance'].forEach((id,i)=>plot('plot-'+id,groups[i]));
+  $('quick').disabled=busy||!trips.length;
+ }
+ $('toggleSidebar').onclick=()=>sidebar(true);
+ $('fold').onclick=$('shade').onclick=()=>sidebar(false);
+ $('quick').onclick=()=>{$('run').click();sidebar(true)};
+ $('overview').onclick=()=>{view('overview');$('filter').value='all';$('search').value='';selectedDay='';render()};
+ $('dates').onclick=()=>view('dates');
+ filters.forEach(b=>b.onclick=()=>{view('list');$('filter').value=b.dataset.filter;$('search').value='';selectedDay='';render()});
+ views.forEach(b=>b.onclick=()=>{view(b.dataset.view);update(visible())});
+ $('panel').onclick=()=>{
+  const active=body.classList.toggle('split');
+  $('panel').setAttribute('aria-expanded',String(active));
+  if(active)body.classList.remove('wide');
+  view('overview');
+ };
+ $('wide').onclick=()=>{body.classList.toggle('wide');view('overview')};
+ const fitAll=$('fit').onclick;
+ $('fit').onclick=()=>{view('overview');requestAnimationFrame(()=>{map.resize();fitAll()})};
+ $('emptyImport').onclick=()=>$('file').click();
+ $('drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
+ document.addEventListener('keydown',e=>{
+  if(e.key!=='Escape'||$('dialog').open)return;
+  $('wide').title=body.classList.contains('wide')?'退出全屏地图':'全屏地图';
+  if(narrow.matches)sidebar(false);
+  if(body.classList.contains('wide'))$('wide').click();
+ });
+ narrow.addEventListener('change',()=>sidebar(!narrow.matches));
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>map.resize()).observe($('map'));
+ sidebar(!narrow.matches);
+ view('overview');
+ update([]);
+ return {update};
+})();
 
 ;
 // local-trips.js

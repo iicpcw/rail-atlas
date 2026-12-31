@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "snapshots": [
+    {
+      "date": "2026.12.27",
+      "source": "chinese-railway-gtfs (CC BY 4.0)",
+      "file": "3fa6b57dca2a79dd97ef4620e9975128bb7f1b2cc7f7e5550b8c311084096ab5.json.gz",
+      "sha256": "3fa6b57dca2a79dd97ef4620e9975128bb7f1b2cc7f7e5550b8c311084096ab5",
+      "trains": 26654,
+      "schedules": 21189,
+      "excludedSynthetic": 0,
+      "bytes": 1888371,
+      "id": "gtfs-20261227-063846",
+      "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261227-063846/output_gtfs.zip",
+      "codeIndex": 2
+    },
+    {
+      "date": "2026.12.28",
+      "source": "chinese-railway-gtfs (CC BY 4.0)",
+      "file": "2edbbfabf558767f3bb07044223b7fc296ea25e29783aa1f4cd2dde0c3dc9bc5.json.gz",
+      "sha256": "2edbbfabf558767f3bb07044223b7fc296ea25e29783aa1f4cd2dde0c3dc9bc5",
+      "trains": 16824,
+      "schedules": 13138,
+      "excludedSynthetic": 0,
+      "bytes": 1287155,
+      "id": "gtfs-20261228-061841",
+      "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261228-061841/output_gtfs.zip",
+      "codeIndex": 2
+    },
+    {
+      "date": "2026.12.29",
+      "source": "chinese-railway-gtfs (CC BY 4.0)",
+      "file": "f107ad9c999914dd034e4254eaf132154493bb46690fd784d70cd05d57069b65.json.gz",
+      "sha256": "f107ad9c999914dd034e4254eaf132154493bb46690fd784d70cd05d57069b65",
+      "trains": 17122,
+      "schedules": 13396,
+      "excludedSynthetic": 0,
+      "bytes": 1298834,
+      "id": "gtfs-20261229-095553",
+      "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261229-095553/output_gtfs.zip",
+      "codeIndex": 2
+    },
+    {
+      "date": "2026.12.30",
+      "source": "chinese-railway-gtfs (CC BY 4.0)",
+      "file": "fac03db436ada0a98c7509c9d6b5cc2b1bf8ff960e17345c2a85b0b7fe5e80dc.json.gz",
+      "sha256": "fac03db436ada0a98c7509c9d6b5cc2b1bf8ff960e17345c2a85b0b7fe5e80dc",
+      "trains": 17540,
+      "schedules": 13759,
+      "excludedSynthetic": 0,
+      "bytes": 1322180,
+      "id": "gtfs-20261230-074004",
+      "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261230-074004/output_gtfs.zip",
+      "codeIndex": 2
+    },
+    {
+      "date": "2026.12.31",
+      "source": "chinese-railway-gtfs (CC BY 4.0)",
+      "file": "16d42806f2b327f068ec9b0238b0d5290d8601798280b35a80b9fcfdcc371124.json.gz",
+      "sha256": "16d42806f2b327f068ec9b0238b0d5290d8601798280b35a80b9fcfdcc371124",
+      "trains": 18578,
+      "schedules": 14615,
+      "excludedSynthetic": 0,
+      "bytes": 1377118,
+      "id": "gtfs-20261231-072152",
+      "url": "https://github.com/wensimehrp/chinese-railway-gtfs/releases/download/gtfs-20261231-072152/output_gtfs.zip",
+      "codeIndex": 2
+    }
+  ]
+}

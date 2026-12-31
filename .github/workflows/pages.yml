@@ -51,12 +51,17 @@ jobs:
         run: node scripts/build-networks.cjs
       - name: Update station history metadata
         run: node scripts/update-station-history.cjs
+      - name: Stage and verify December timetable change
+        run: node scripts/stage-timetables.mjs
       - name: Build versioned application bundle
         run: node scripts/build.mjs
       - name: Check JavaScript and route edge cases
         run: |
           for file in dist/*.js; do node --check "$file"; done
           node tests/edge-cases.cjs
+          node tests/cutover.cjs
+          node tests/local-trips.cjs
+          node tests/dashboard.cjs
           node tests/services.cjs
           node tests/history-cache.cjs
           node tests/timetable-cache.cjs
@@ -117,6 +122,7 @@ jobs:
         uses: actions/deploy-pages@v4
         with:
           artifact_name: github-pages-${{ github.run_attempt }}
+
 
 
 

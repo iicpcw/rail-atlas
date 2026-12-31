@@ -1,9 +1,19 @@
 // Same-origin, immutable public timetable snapshots. Never use future data for a past trip.
 const TimetableCache=(()=>{
 const remote=typeof location!=='undefined'?'https://raw.githubusercontent.com/iicpcw/rail-atlas-data/main/':'';
+const switchDay='2026.12.28';
+let bundled;
+async function localIndex(signal){
+ if(!bundled){
+  const m=await Services.json('data/q1-2027.json',{signal,timeout:4000});
+  if(m.schema!==1||!m.snapshots?.length)throw Error('缺少调图数据');
+  bundled=m.snapshots;
+ }
+ return bundled;
+}
 let catalog;const books=new Map(),pending=new Map();
 async function index(signal){
- if(!catalog){let origin=remote,value;try{value=await Services.json(origin+'data/timetables/index.json',{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;origin='';value=await Services.json('data/timetables/index.json',{signal,timeout:5000})}if(value.schema!==1||!Array.isArray(value.snapshots))throw Error('时刻表缓存索引无效');let history={snapshots:[]};try{history=await Services.json(origin+'data/timetable-history/index.json',{signal,timeout:5000});if(history.schema!==1||!Array.isArray(history.snapshots))history={snapshots:[]}}catch(e){if(signal?.aborted)throw e}catalog={...value,bulkCount:value.snapshots.length,historyRecords:history.snapshots.reduce((n,s)=>n+s.schedules,0),snapshots:[...value.snapshots.map(s=>({...s,origin})),...history.snapshots.map(s=>({...s,origin}))]}}
+ if(!catalog){let origin=remote,value;try{value=await Services.json(origin+'data/timetables/index.json',{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;origin='';value=await Services.json('data/timetables/index.json',{signal,timeout:5000});if(!value.snapshots?.length)value={...value,snapshots:await localIndex(signal)}}if(value.schema!==1||!Array.isArray(value.snapshots))throw Error('时刻表缓存索引无效');let history={snapshots:[]};try{history=await Services.json(origin+'data/timetable-history/index.json',{signal,timeout:5000});if(history.schema!==1||!Array.isArray(history.snapshots))history={snapshots:[]}}catch(e){if(signal?.aborted)throw e}catalog={...value,bulkCount:value.snapshots.length,historyRecords:history.snapshots.reduce((n,s)=>n+s.schedules,0),snapshots:[...value.snapshots.map(s=>({...s,origin})),...history.snapshots.map(s=>({...s,origin}))]}}
  return catalog;
 }
 async function book(item,signal){
@@ -15,7 +25,14 @@ async function book(item,signal){
   signal?.addEventListener('abort',abort,{once:true});
   try{
    if(!/^[a-f0-9]{64}\.json\.gz$/.test(item.file))throw Error('时刻表文件名无效');
-   const base=item.base==='data/timetable-history/'?item.base:'data/timetables/';const r=await fetch((item.origin===remote?remote:'')+base+item.file,{signal:controller.signal});if(!r.ok)throw Error('本站时刻表 HTTP '+r.status);
+   const base=item.base==='data/timetable-history/'?item.base:'data/timetables/';let r;
+   try{
+    r=await fetch((item.origin===remote?remote:'')+base+item.file,{signal:controller.signal});
+    if(!r.ok)throw Error('HTTP '+r.status);
+   }catch(e){
+    if(!remote||item.origin===remote||controller.signal.aborted)throw e;
+    r=await fetch(remote+base+item.file,{signal:controller.signal});
+   }if(!r.ok)throw Error('本站时刻表 HTTP '+r.status);
    const bytes=await r.arrayBuffer(),stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
    const data=await new Response(stream).arrayBuffer();
    const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',data)),v=>v.toString(16).padStart(2,'0')).join('');
@@ -31,7 +48,9 @@ function select(data,train,trip,section){
  for(const id of ids){
   const record=data.records[id];if(!record)continue;
   const stops=record.stops.map((s,i)=>({station_name:s[0],arrive_time:s[1],start_time:s[2],arrive_day_diff:s[3],start_day_diff:s[4]??s[3],station_no:i+1,anomaly:s[5]||false,mileage:s[6]}));
-  try{const selected=section(stops,trip.from,trip.to,trip.time.departure),boardingDay=selected[0].start_day_diff||0,originDay=new Date(Date.parse(trip.time.label+'T00:00:00Z')-boardingDay*86400000).toISOString().slice(0,10).replaceAll('-','');matches.push({record,stops:selected,exactDate:record.dates?.includes(originDay)||false})}catch{}
+  try{const selected=section(stops,trip.from,trip.to,trip.time.departure),boardingDay=selected[0].start_day_diff||0,originDay=new Date(Date.parse(trip.time.label+'T00:00:00Z')-boardingDay*86400000).toISOString().slice(0,10).replaceAll('-','');const exactDate=record.dates?.includes(originDay)||false;
+   if(record.dates?.length&&!exactDate&&trip.time.label>='2026-12-27')continue;
+   matches.push({record,stops:selected,exactDate,originDay})}catch{}
  }
  let found=matches.some(m=>m.exactDate)?matches.filter(m=>m.exactDate):matches;
  if(found.length>1&&trip.time.departure){const timed=found.filter(m=>m.stops[0].start_time===trip.time.departure);if(timed.length)found=timed}
@@ -40,16 +59,28 @@ function select(data,train,trip,section){
  return unique.values().next().value||null;
 }
 async function lookup(trip,train,section,{signal,knownVersions=[]}={}){
- const meta=await index(signal),day=trip.time.label.replaceAll('-','.');
- const available=meta.snapshots.filter(s=>s.date<=day&&(!s.codes||[train,...train.split('/')].some(c=>s.codes.includes(c)))).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
+ const day=trip.time.label.replaceAll('-','.');
+ let snapshots;
+ if(day>='2026.12.27'&&day<='2027.03.31'&&remote){
+  try{snapshots=await localIndex(signal)}catch(e){if(signal?.aborted)throw e}
+ }
+ snapshots??=(await index(signal)).snapshots;
+ const available=snapshots.filter(s=>s.date<=day&&(!s.codes||[train,...train.split('/')].some(c=>s.codes.includes(c)))).sort((a,b)=>b.date.localeCompare(a.date)||b.id.localeCompare(a.id));
  if(!available.length)return null;
- // A newer known snapshot must not silently be replaced by an older cached one.
  const newest=knownVersions.filter(v=>v<=day).sort().at(-1);
- if(newest&&newest>available[0].date)return null;
  const date=available[0].date;
- for(const item of available.filter(s=>s.date===date)){
+ // A newer version can only be bridged by an explicit calendar entry for the train's origin day.
+ const newer=newest&&newest>date;
+ if(newer&&date<switchDay)return null;
+ for(const item of available){
+  const overnight=day>=switchDay&&day<='2026.12.30'&&item.date==='2026.12.27';
+  if(item.date!==date&&!overnight)continue;
+  if(day>=switchDay&&item.date<switchDay&&!overnight)continue;
   const data=await book(item,signal),hit=select(data,train,trip,section);
-  if(hit)return {version:item.date,train:hit.record.codes.join('/'),stops:hit.stops,names:hit.stops.map(s=>s.station_name),source:item.source+' · GitHub 缓存 '+item.date+'（快照参考，不保证当日开行）'};
+  if(!hit||(newer&&!hit.exactDate))continue;
+  if((item.date>=switchDay)!==(hit.originDay>='20261228'))continue;
+  if(overnight&&!hit.exactDate)continue;
+  return {version:item.date,train:hit.record.codes.join('/'),stops:hit.stops,names:hit.stops.map(s=>s.station_name),source:item.source+' · '+item.date+(hit.exactDate?' · 已匹配始发日期':' · 快照参考')};
  }
  return null;
 }

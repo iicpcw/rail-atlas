@@ -1,0 +1,11 @@
+const fs=require('node:fs'),assert=require('node:assert/strict'),path=require('node:path');
+const read=n=>fs.readFileSync(path.join(__dirname,'../dist',n),'utf8');
+const html=read('index.html'),css=read('style.css');
+assert.match(css,/#map\{position:absolute;inset:0/);
+assert.match(css,/\.workspace\{display:flex;flex:1/);
+assert.match(css,/\[data-view=overview\] \.records\{display:none/);
+assert(!/const Dashboard/.test(css));
+const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);
+assert.equal(ids.length,new Set(ids).size);
+for(const m of read('dashboard.js').matchAll(/\$\('([\w-]+)'\)/g))assert(ids.includes(m[1]),m[1]);
+console.log('PASS dashboard bindings and full map CSS');

@@ -1,5 +1,13 @@
 # 行程地图
 
+## 2027 年一季度运行图
+
+国铁自 2026 年 12 月 28 日起按新车次号匹配。跨日上车按列车始发日核对 GTFS 日历。12 月 27 日至 31 日的五份快照随 Pages 部署，前后同号列车分别匹配。未按新图更新的旧版 RailLog 不用于补齐调图后的空缺。数据为公开快照，不能保证每一趟列车的实际开行情况。
+
+数据来自 [Chinese Railway GTFS](https://github.com/wensimehrp/chinese-railway-gtfs)（Jeremy Gao，CC BY 4.0），[数据仓库](https://github.com/iicpcw/rail-atlas-data)将停站、开行日期和换号信息整理为压缩索引。部署前执行 `node scripts/stage-timetables.mjs`，随后执行 `node scripts/build.mjs` 和 `node tests/cutover.cjs`。
+
+桌面端默认显示大地图。可切换列表、日历，宽屏支持分栏和全屏地图。点击侧栏顶部按钮收起导航。手机可通过左上角菜单查看生成进度。
+
 本地修正更新：缓存路网匹配失败时扩大站区股道候选范围，并保留真实轨道拓扑与里程校验。车站分片及路网目录持久缓存；最多两个后台线程并行计算，低核心设备使用一个。生成过程合并刷新，减少界面卡顿。页面、底图、未缓存时刻表仍可能需要联网。
 
 页面：https://iicpcw.github.io/rail-atlas/

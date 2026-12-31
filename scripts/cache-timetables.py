@@ -82,7 +82,11 @@ def gtfs(path):
             if t['trip_id'].startswith('DUMMY') or not CODE.fullmatch(c):
                 skipped += 1
                 continue
-            trips[t['trip_id']] = {'id': t['trip_id'], 'codes': aliases(c), 'stops': [], 'service': t['service_id']}
+            route = t.get('route_id','').upper()
+            codes = aliases(c)
+            if '/' in route and CODE.fullmatch(route) and c in aliases(route):
+                codes = list(dict.fromkeys(codes + aliases(route)))
+            trips[t['trip_id']] = {'id': t['trip_id'], 'codes': codes, 'stops': [], 'service': t['service_id']}
         for s in rows('stop_times.txt'):
             t = trips.get(s['trip_id'])
             if t is None: continue
