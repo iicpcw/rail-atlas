@@ -1,4 +1,4 @@
-// Same-origin, immutable public timetable snapshots. Never use future data for a past trip.
+// Verified public timetable snapshots. Never use future data for a past trip.
 const TimetableCache=(()=>{
 const remote=typeof location!=='undefined'?'https://raw.githubusercontent.com/iicpcw/rail-atlas-data/main/':'';
 const switchDay='2026.12.28';
@@ -11,9 +11,38 @@ async function localIndex(signal){
  }
  return bundled;
 }
-let catalog;const books=new Map(),pending=new Map();
-async function index(signal){
- if(!catalog){let origin=remote,value;try{value=await Services.json(origin+'data/timetables/index.json',{signal,timeout:5000})}catch(e){if(signal?.aborted)throw e;origin='';value=await Services.json('data/timetables/index.json',{signal,timeout:5000});if(!value.snapshots?.length)value={...value,snapshots:await localIndex(signal)}}if(value.schema!==1||!Array.isArray(value.snapshots))throw Error('时刻表缓存索引无效');let history={snapshots:[]};try{history=await Services.json(origin+'data/timetable-history/index.json',{signal,timeout:5000});if(history.schema!==1||!Array.isArray(history.snapshots))history={snapshots:[]}}catch(e){if(signal?.aborted)throw e}catalog={...value,bulkCount:value.snapshots.length,historyRecords:history.snapshots.reduce((n,s)=>n+s.schedules,0),snapshots:[...value.snapshots.map(s=>({...s,origin})),...history.snapshots.map(s=>({...s,origin}))]}}
+let catalog,catalogTime=0;
+const books=new Map(),pending=new Map();
+async function catalogPart(name,signal){
+ const path='data/'+name+'/index.json';
+ for(const origin of new Set([remote,''])){
+  try{
+   const value=await Services.json(origin+path,{signal,timeout:6500});
+   if(value.schema!==1||!Array.isArray(value.snapshots))continue;
+   if(!value.snapshots.length&&origin)continue;
+   return {...value,snapshots:value.snapshots.map(s=>({...s,origin}))};
+  }catch(e){if(signal?.aborted)throw e}
+ }
+ return {snapshots:[]};
+}
+async function index(signal,refresh=false){
+ // Refresh in long-running tabs while new checkpoints are being published.
+ if(!refresh&&catalog&&Date.now()-catalogTime<900000)return catalog;
+ const [bulk,history]=await Promise.all([catalogPart('timetables',signal),catalogPart('timetable-history',signal)]);
+ if(!bulk.snapshots.length){
+  try{bulk.snapshots=await localIndex(signal)}catch(e){if(signal?.aborted)throw e}
+ }
+ if(!bulk.snapshots.length&&!history.snapshots.length)throw Error('时刻表缓存索引暂时不可用');
+ const historical=history.snapshots;
+ const progress={
+  queued:history.queuedVersions||[],through:history.through||'',generatedAt:history.generatedAt||'',
+  finished:historical.filter(s=>s.complete).length,
+  records:historical.reduce((n,s)=>n+(s.schedules||0),0),
+  inProgress:historical.filter(s=>!s.complete),
+  error:history.lastError||''
+ };
+ catalogTime=Date.now();
+ catalog={...bulk,bulkCount:bulk.snapshots.length,historyRecords:progress.records,progress,snapshots:[...bulk.snapshots,...historical]};
  return catalog;
 }
 async function book(item,signal){
@@ -28,7 +57,7 @@ async function book(item,signal){
    const base=item.base==='data/timetable-history/'?item.base:'data/timetables/';let r;
    try{
     r=await fetch((item.origin===remote?remote:'')+base+item.file,{signal:controller.signal});
-    if(!r.ok)throw Error('HTTP '+r.status);
+    if(!r.ok)throw Object.assign(Error('HTTP '+r.status),{status:r.status});
    }catch(e){
     if(!remote||item.origin===remote||controller.signal.aborted)throw e;
     r=await fetch(remote+base+item.file,{signal:controller.signal});
@@ -76,7 +105,16 @@ async function lookup(trip,train,section,{signal,knownVersions=[]}={}){
   const overnight=day>=switchDay&&day<='2026.12.30'&&item.date==='2026.12.27';
   if(item.date!==date&&!overnight)continue;
   if(day>=switchDay&&item.date<switchDay&&!overnight)continue;
-  const data=await book(item,signal),hit=select(data,train,trip,section);
+  let data;
+  try{data=await book(item,signal)}catch(e){
+   // A checkpoint can be replaced while an old index is open. Retry only the same edition.
+   if(signal?.aborted||e.status!==404||item.complete!==false||item.base!=='data/timetable-history/')throw e;
+   const latest=await index(signal,true);
+   const replacement=latest.snapshots.find(s=>s.base===item.base&&s.date===item.date&&s.file!==item.file);
+   if(!replacement)throw e;
+   data=await book(replacement,signal);
+  }
+  const hit=select(data,train,trip,section);
   if(!hit||(newer&&!hit.exactDate))continue;
   if((item.date>=switchDay)!==(hit.originDay>='20261228'))continue;
   if(overnight&&!hit.exactDate)continue;

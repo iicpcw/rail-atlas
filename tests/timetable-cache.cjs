@@ -28,5 +28,35 @@ vm.runInNewContext(fs.readFileSync(__dirname+'/../dist/timetable-cache.js','utf8
  const c={...context,module:{exports:{}},Services:{json:async()=>({schema:1,snapshots:[{date:'2025.02.23',id:'corrupt',file,sha256:'0'.repeat(64)}]})}};
  vm.runInNewContext(fs.readFileSync(__dirname+'/../dist/timetable-cache.js','utf8'),c);
  await assert.rejects(c.module.exports.lookup(trip,'G7402',TT.section),/校验失败/);
+ // Remote history stays usable while the bulk catalog is down, and vice versa.
+ const date='2025.02.23',base='data/timetable-history/',oldFile='a'.repeat(64)+'.json.gz';
+ const item={date,id:date,base,file,sha256:hash,source:'RailLog',schedules:2,enumerated:2,complete:true};
+ let edition=0,requests=0;
+ const remote={...context,location:{},module:{exports:{}},Services:{json:async url=>{
+  if(url.includes('timetable-history')){
+   if(edition===2)throw Error('history unavailable');
+   requests++;
+   return {schema:1,queuedVersions:[date,'2025.03.01'],snapshots:[edition?item:{...item,file:oldFile,schedules:1,complete:false}]};
+  }
+  if(url.startsWith('https:')&&edition!==2)throw Error('bulk unavailable');
+  return {schema:1,snapshots:[{date:'2024.01.01',id:'bulk'}]};
+ }},fetch:async url=>{
+  assert(url.includes('raw.githubusercontent.com/iicpcw/rail-atlas-data/main/'+base));
+  if(url.endsWith(oldFile)){edition=1;return new Response(null,{status:404})}
+  assert(url.endsWith(file));return new Response(zlib.gzipSync(raw));
+ }};
+ vm.runInNewContext(fs.readFileSync(__dirname+'/../dist/timetable-cache.js','utf8'),remote);
+ const catalog=remote.module.exports,first=await catalog.index();
+ assert.equal(first.progress.finished,0);assert.equal(first.progress.records,1);
+ assert.equal(first.progress.queued.length,2);assert.equal(first.bulkCount,1);
+ assert.equal(first.snapshots[0].origin,'');
+ assert.equal((await catalog.lookup(trip,'G7402',TT.section)).version,date);
+ const renewed=await catalog.index();
+ assert.equal(renewed.progress.finished,1);assert.equal(renewed.progress.records,2);
+ assert.equal(renewed.progress.inProgress.length,0);assert.equal(requests,2);
+ edition=2;
+ const bulkOnly=await catalog.index(undefined,true);
+ assert.equal(bulkOnly.snapshots.length,1);assert(bulkOnly.snapshots[0].origin.startsWith('https:'));
+ assert.equal(bulkOnly.progress.records,0);
  console.log('PASS: cached timetables preserve reversals, train aliases, ambiguity, snapshot dates, gzip integrity and reuse');
 })().catch(e=>{console.error(e);process.exitCode=1});

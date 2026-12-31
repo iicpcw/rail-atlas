@@ -144,5 +144,32 @@ $('clear').onclick=()=>{if(busy)return tell('请先停止正在进行的生成�
 
 $('archive').onclick=async()=>{if(busy||!trips.length)return tell('请先导入行程，且等待当前任务完成');busy=true;cancel=false;controller=new AbortController();$('stop').hidden=false;for(const id of ['file','sheet','routing','archive'])$(id).disabled=true;render();try{const r=await Timetable.archive(trips,{signal:controller.signal,onProgress:p=>tell('历史缓存 '+p.done+'/'+p.total+' · '+p.train+' · '+p.version)});tell('历史缓存完成：'+r.ok+' 份有停站表，'+r.missing+' 份无此车次，'+r.errors+' 份查询失败。按年代表快照及行程日期缓存，并非所有日期全量数据。')}catch(e){tell(e.message)}finally{busy=false;$('stop').hidden=true;for(const id of ['file','sheet','routing','archive'])$(id).disabled=false;render()}};
 
-$('cacheInfo').onclick=async()=>{try{const m=await TimetableCache.index(),years=new Map();for(const s of m.snapshots){const y=s.date.slice(0,4),v=years.get(y)||{versions:0,max:0};v.versions++;v.max=Math.max(v.max,s.trains);years.set(y,v)}modal('<h2>本站时刻表缓存</h2><p>已保存 '+(m.bulkCount||m.snapshots.length)+' 份批量快照，另补充 '+(m.historyRecords||0)+' 条历史时刻记录。2026 年 12 月 28 日起使用调整后的车次号，按始发日期核对跨日行程。未收录车次按需查询。</p><ul>'+[...years].map(([y,v])=>'<li>'+esc(y)+' 年：'+v.versions+' 个快照，单份缓存最多 '+v.max+' 个车次号（含换号）。</li>').join('')+'</ul><p>尚未取得批量缓存的年份：'+esc((m.missingYears||[]).join('、')||'无')+'。未命中已保存快照的车次按需查询 RailLog，并缓存在本机。</p><p>快照是采集时的停站表，不保证历史某一天实际开行；部分源文件本身可能不完整。不会用晚于行程日期的快照替代。</p><p>来源：<a href="https://github.com/wj0575/RailRhythm12306" target="_blank" rel="noreferrer">RailRhythm12306</a>；<a href="https://github.com/wensimehrp/chinese-railway-gtfs" target="_blank" rel="noreferrer">Chinese Railway GTFS · CC BY 4.0</a>。</p>')}catch(e){tell('无法读取本站缓存清单：'+e.message)}};
+$('cacheInfo').onclick=async()=>{
+ try{
+  const m=await TimetableCache.index(undefined,true),p=m.progress;
+  const years=new Map(),fmt=n=>Number(n).toLocaleString('zh-CN');
+  function totals(year){
+   if(!years.has(year))years.set(year,{bulk:0,verified:0,target:0,records:0});
+   return years.get(year);
+  }
+  for(const v of p.queued)totals(v.slice(0,4)).target++;
+  for(const item of m.snapshots){
+   const y=totals(item.date.slice(0,4));
+   if(item.base==='data/timetable-history/'){
+    y.records+=item.schedules;
+    if(item.complete)y.verified++;
+   }else y.bulk++;
+  }
+  const parts=p.inProgress.map(item=>'<p>'+esc(item.date)+'　已收录 '+fmt(item.schedules)+' / '+fmt(item.enumerated)+' 套停站记录</p>').join('');
+  const rows=[...years].sort(([a],[b])=>b.localeCompare(a)).map(([year,y])=>'<tr><td>'+esc(year)+'</td><td>'+y.bulk+'</td><td>'+(y.target?y.verified+' / '+y.target:'—')+'</td><td>'+fmt(y.records)+'</td></tr>').join('');
+  const progress=p.queued.length?'<p>历史快照已核对 '+p.finished+' / '+p.queued.length+' 版，共 '+fmt(p.records)+' 套停站记录。'+(p.queued[0]<'2019'?'含 2019 年初行程需要的上一版快照。':'')+'</p>':'<p>暂未取得历史补录进度。</p>';
+  modal('<h2>时刻表缓存</h2><p>批量快照 '+m.bulkCount+' 份</p>'+progress+parts+
+   '<table class="daily"><thead><tr><th>年份</th><th>批量</th><th>历史已核对</th><th>历史记录</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+   (p.generatedAt?'<p>上次补录检查　'+esc(new Date(p.generatedAt).toLocaleString('zh-CN',{hour12:false}))+'</p>':'')+
+   (p.error?'<p class="bad">上批次未完成，已保存通过校验的记录。</p>':'')+
+   '<p>快照按采集日期匹配，不能保证当天实际开行。缺失车次按需查询。2026 年 12 月 28 日起使用调整后的车次号。</p>'+
+   '<p><a href="https://github.com/iicpcw/rail-atlas-data/actions/workflows/backfill.yml" target="_blank" rel="noopener">查看补录任务</a></p>'+
+   '<p>数据来自 <a href="https://github.com/wj0575/RailRhythm12306">RailRhythm12306</a>、<a href="https://github.com/wensimehrp/chinese-railway-gtfs">Chinese Railway GTFS · CC BY 4.0</a> 和 <a href="https://www.raillog.top/api-docs/timetable.html">RailLog</a>。</p>');
+ }catch(e){tell('无法读取本站缓存清单：'+e.message)}
+};
 
