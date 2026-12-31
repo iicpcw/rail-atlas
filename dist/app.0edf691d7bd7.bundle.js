@@ -804,7 +804,23 @@ map.on('error',()=>{if(!mapReady)$('status').textContent='地图资源加载中�
 function visible(){const f=$('filter').value,q=$('search').value.toLowerCase();return trips.filter(t=>TripCalendar.includes(t,selectedDay)&&(f==='all'||f===t.mode||f==='error'&&t.error)&&[t.from,t.to,t.raw['班次'],t.sheet].join(' ').toLowerCase().includes(q)).sort((a,b)=>(failedFirst?Number(!!b.error&&!b.path)-Number(!!a.error&&!a.path):0)||TripData.newest(a,b))}
 function collection(){const counts=TripData.counts(trips),paths=displayPaths();return {type:'FeatureCollection',features:visible().filter(t=>t.path&&t.selected!==false).map(t=>({type:'Feature',properties:{id:t.id,clickable:TripData.clickable(t,counts),count:counts.get(TripData.key(t))||1,date:t.time?.label||'',departure:t.time?.departure||'',mode:t.mode,from:t.from,to:t.to,sheet:t.sheet,row:t.row,routeBasis:t.routeBasis||'',timetableVersion:t.timetable?.version||'',routingNote:t.routingNote||'',status:t.mode==='rail'?(t.routeBasis||'OSM 网络推算'):'机场间椭圆弧线'},geometry:geometryFor(paths.get(t.id))}))}}
 function draw(){if(!mapReady)return;map.getSource('journeys').setData(compactDisplay(collection()));map.getSource('stops').setData(MapPresentation.stops(visible()))}
-function fit(path){const paths=displayPaths();let p=path||visible().filter(t=>t.selected!==false).flatMap(t=>paths.get(t.id)||[]);if(!p.length)return;const b=new maplibregl.LngLatBounds();p.forEach(x=>b.extend([x[1],x[0]]));map.fitBounds(b,{padding:{top:65,bottom:110,left:85,right:65},maxZoom:16})}
+let fittedBounds;
+function fitToViewport(bounds,duration){
+ const w=$('map')?.clientWidth||900,h=$('map')?.clientHeight||600;
+ const horizontal=Math.min(65,Math.max(49,Math.floor(w*.12)));
+ const padding={top:Math.min(65,Math.floor(h*.22)),bottom:Math.min(95,Math.floor(h*.28)),left:horizontal,right:horizontal};
+ map.fitBounds(bounds,{padding,maxZoom:16,...(duration===undefined?{}:{duration})});
+}
+function fit(path){
+ const paths=displayPaths();
+ const points=path||visible().filter(t=>t.selected!==false).flatMap(t=>paths.get(t.id)||[]);
+ fittedBounds=null;
+ if(!points.length)return;
+ const bounds=new maplibregl.LngLatBounds();
+ for(const x of points)bounds.extend([x[1],x[0]]);
+ fittedBounds=bounds;
+ fitToViewport(bounds);
+}
 
 function renderCalendar(){document.body?.classList?.toggle('has-trips',!!trips.length);const days=TripCalendar.days(trips),months=[...new Set([...days.keys()].sort().map(d=>d.slice(0,7)))],unknown=trips.filter(t=>t.time?.day==null).length;$('calendarPanel').hidden=!trips.length;if(!months.includes(calendarMonth))calendarMonth=months.at(-1)||'';if(selectedDay&&selectedDay!=='unknown'&&!days.has(selectedDay))selectedDay='';$('calendarSelection').textContent=selectedDay==='unknown'?'无日期行程':selectedDay||'全部日期';$('calendarMonth').innerHTML=months.map(m=>`<option value="${m}" ${m===calendarMonth?'selected':''}>${m.slice(0,4)} 年 ${Number(m.slice(5))} 月</option>`).join('');$('calendarMonth').disabled=!months.length;const index=months.indexOf(calendarMonth);$('calendarPrev').disabled=index<=0;$('calendarNext').disabled=index<0||index===months.length-1;$('calendarUnknown').disabled=!unknown;$('calendarUnknown').textContent='无日期行程 ('+unknown+')';$('run').textContent='生成全部';if(!calendarMonth){$('calendarDays').innerHTML='<p class="calendar-empty">暂无可识别的行程日期</p>';return}const [y,m]=calendarMonth.split('-').map(Number),first=(new Date(Date.UTC(y,m-1,1)).getUTCDay()+6)%7,last=new Date(Date.UTC(y,m,0)).getUTCDate();let html='<span></span>'.repeat(first);for(let d=1;d<=last;d++){const day=calendarMonth+'-'+String(d).padStart(2,'0'),count=days.get(day)||0;html+=`<button data-day="${day}" ${count?'':'disabled'} aria-label="${day}，${count} 条行程" aria-pressed="${selectedDay===day}" class="${selectedDay===day?'active':''}">${d}${count?'<i></i>':''}</button>`}$('calendarDays').innerHTML=html}
 $('calendarDays').onclick=e=>{const day=e.target.closest('[data-day]')?.dataset.day;if(!day||!TripCalendar.days(trips).has(day))return;selectedDay=day;render();fit()};
@@ -815,17 +831,56 @@ $('calendarAll').onclick=()=>{selectedDay='';render();fit()};$('calendarUnknown'
 
 function failedTargets(){return trips.filter(t=>t.generationAttempted&&t.error)}
 function renderRetry(){const n=failedTargets().length;$('retryFailed').hidden=!n;$('retryFailed').disabled=busy||!n;$('retryFailed').textContent='重试失败行程（'+n+'）'}
-function render(){renderRetry();renderCalendar();mapPopup?.remove();let list=visible();if(typeof Dashboard!=='undefined')Dashboard.update(list);$('count').textContent=list.length===trips.length?trips.length:list.length+'/'+trips.length;$('total').innerHTML=list.length+'<small> 段</small>';$('done').innerHTML=list.filter(t=>t.path&&t.selected!==false).length+'<small> 段</small>';let ds=list.map(t=>Number(t.raw['里程'])).filter(v=>Number.isFinite(v)&&v>0);$('distance').innerHTML=(ds.length?Math.round(ds.reduce((a,b)=>a+b,0)).toLocaleString():'—')+'<small> km</small>';for(const id of ['run','runSelected','runRail','runAir'])$(id).disabled=!trips.length||busy;$('list').innerHTML=list.length?list.map(t=>`<div class="trip" data-id="${t.id}"><input type="checkbox" class="trip-check" data-select="${t.id}" aria-label="显示并选择 ${esc(t.from)} 到 ${esc(t.to)}" ${t.selected!==false?'checked':''}><strong>${t.mode==='air'?'✈':'▤'} ${esc(t.from||'缺少出发地')} <span style="color:#a8b4aa">→</span> ${esc(t.to||'缺少到达地')}</strong><small>${esc(t.time?.label||t.raw['日期'])} ${esc(t.time?.departure||'')} · ${esc(t.raw['班次']||'未填班次')} · ${esc(t.sheet)} #${t.row}</small><small class="${t.error?'bad':''}">${esc([t.error||t.status||'待生成',t.time?.note,TripCalendar.span(t).note,t.routingNote].filter(Boolean).join(' · '))}</small></div>`).join(''):'<div class="empty"><span>⌁</span><h3>'+(trips.length?'没有符合筛选条件的行程':'暂无行程')+'</h3><p>导入后显示行程与匹配结果。</p></div>';draw()}
-function tell(s){$('status').textContent=s}
-function modal(html){$('detail').innerHTML=html;$('dialog').showModal()}
-$('close').onclick=()=>$('dialog').close();$('fit').onclick=()=>fit();$('filter').onchange=render;$('search').oninput=render;$('list').onclick=e=>{if(e.target.matches?.('[data-select]'))return;let el=e.target.closest('[data-id]');if(el)showTrip(trips.find(t=>t.id===Number(el.dataset.id)))};
+function tripRow(t){
+ const from=t.from||'缺少出发地',to=t.to||'缺少到达地',air=t.mode==='air';
+ const state=t.error?'error':t.path?'done':'pending';
+ const message=t.error||(!t.path&&t.status)||({done:'已生成',pending:'待生成'})[state];
+ const date=[t.time?.label||t.raw['日期']||'日期未填',t.time?.departure].filter(Boolean).join(' ');
+ const distance=Number(t.raw['里程']);
+ const km=Number.isFinite(distance)&&distance>0?Math.round(distance).toLocaleString('zh-CN')+' km':'';
+ const notes=[t.time?.note,TripCalendar.span(t).note,t.routingNote].filter(Boolean).join(' · ');
+ return `<div role="listitem" class="trip" data-id="${t.id}">
+ <input type="checkbox" class="trip-check" data-select="${t.id}" aria-label="显示并选择 ${esc(from)} 到 ${esc(to)}" ${t.selected!==false?'checked':''}>
+ <button type="button" class="open-trip" aria-haspopup="dialog">
+ <span class="row-info"><span class="kind ${air?'flight':''}">${air?'航空':'铁路'}</span><span>${esc(t.raw['班次']||'未填班次')}</span><time>${esc(date)}</time></span>
+ <span class="row-route"><strong>${esc(from)} <span class="direction">→</span> ${esc(to)}</strong><span class="km">${km}</span></span>
+ <span class="row-status ${state}"><span aria-hidden="true">${state==='error'?'!':state==='done'?'✓':'○'}</span>${esc(message)}</span>
+ ${notes?'<span class="note">'+esc(notes)+'</span>':''}</button></div>`;
+}
+function render(){
+ if(!trips.length)fittedBounds=null;
+ const focused=document.activeElement;
+ const rowId=focused?.closest?.('.trip')?.dataset.id;
+ const day=focused?.dataset?.day;
+ renderRetry();renderCalendar();mapPopup?.remove();let list=visible();if(typeof Dashboard!=='undefined')Dashboard.update(list);$('count').textContent=list.length===trips.length?trips.length:list.length+'/'+trips.length;$('total').innerHTML=list.length+'<small> 段</small>';$('done').innerHTML=list.filter(t=>t.path&&t.selected!==false).length+'<small> 段</small>';let ds=list.map(t=>Number(t.raw['里程'])).filter(v=>Number.isFinite(v)&&v>0);$('distance').innerHTML=(ds.length?Math.round(ds.reduce((a,b)=>a+b,0)).toLocaleString():'—')+'<small> km</small>';for(const id of ['run','runSelected','runRail','runAir'])$(id).disabled=!trips.length||busy;
+ $('list').innerHTML=list.length?list.map(tripRow).join(''):(trips.length?
+ '<div class="empty"><h3>没有符合筛选条件的行程</h3><p>请更换日期、类别或搜索词。</p><button id="resetFilters">清除筛选</button></div>':
+ '<div class="empty"><h3>暂无行程</h3><p>导入 Excel 表格或点击上方“添加行程”。</p></div>');
+ if(rowId)document.querySelector('[data-id="'+rowId+'"] '+(focused.matches('input')?'.trip-check':'.open-trip'))?.focus({preventScroll:true});
+ if(day)document.querySelector('[data-day="'+day+'"]')?.focus({preventScroll:true});
+ draw()}
+function tell(s){
+ if(typeof Dashboard!=='undefined'&&Dashboard.notify)Dashboard.notify(s);
+ else $('status').textContent=s;
+}
+function modal(html){
+ $('detail').innerHTML=html;
+ const dlg=$('dialog');
+ dlg.setAttribute?.('aria-label',$('detail').querySelector?.('h2')?.textContent||'行程操作');
+ dlg.showModal();dlg.scrollTop=0;
+}
+$('close').onclick=()=>$('dialog').close();$('fit').onclick=()=>fit();$('filter').onchange=render;$('search').oninput=render;$('list').onclick=e=>{
+ if(e.target.id==='resetFilters'){
+  selectedDay='';$('filter').value='all';$('search').value='';render();$('search').focus();fit();return;
+ }
+ if(e.target.matches?.('[data-select]'))return;let el=e.target.closest('[data-id]');if(el)showTrip(trips.find(t=>t.id===Number(el.dataset.id)))};
 $('list').onchange=e=>{const id=e.target.dataset?.select;if(id===undefined)return;const t=trips.find(t=>t.id===Number(id));if(t){t.selected=e.target.checked;render()}};
 $('selectAll').onclick=()=>{trips.forEach(t=>t.selected=true);render()};
 $('selectNone').onclick=()=>{trips.forEach(t=>t.selected=false);render()};
 const headers=['日期','出发地','到达地','班次','承运','席位','出发时间','到达时间','价格','型号','里程','腐败率','到达日期','途经站'];
 $('template').onclick=()=>{if(!window.XLSX)return tell('表格组件未加载，请检查网络后刷新');let w=XLSX.utils.book_new();XLSX.utils.book_append_sheet(w,XLSX.utils.aoa_to_sheet([headers]),'行程');XLSX.writeFile(w,'行迹-空白行程模板.xlsx')};
 $('help').onclick=()=>modal('<h2>导入格式说明</h2><p>按列名识别，不依赖列顺序。中国国铁必填：出发日期、车次、出发地、到达地；航空必填：起终机场三字码、航班号；日本铁路必填：日期和精确起终站名，无需车次。支持「出发日期／日期」「车次／航班号／班次」列名。扫描工作表前 100 行寻找表头，读取之后的全部有效记录。</p><pre>'+headers.join(' / ')+'</pre><p>车站使用精确站名；飞行起终点使用 IATA 三字码。三个英文字母的起终点会识别为飞行，也可在行程详情修正。年份从日期单元格或 Sheet 名识别；铁路必须能识别完整出发日期。航空日期可空，归入日历的「无日期行程」。腐败率表示每公里单价。支持中文、日文站名，以及可选「途经站」列（用 ; 分隔）。年度 Sheet（如 2019—2026 各一个 Sheet）中的 5.5 识别为该年 5 月 5 日；完整日期优先使用自身年份。按日期及出发时间倒序，未知日期排最后。若 5.10 在 Excel 中存为数值 5.1，无法还原 10 日，请使用文本或日期单元格。</p><p>日历无行程日期置灰；选择日期同时筛选列表和地图；生成按钮作用于所有已导入年份，全部日期恢复。跨日优先读取可选「到达日期」，其次「到达时间」中的次日/+1/+2 标记，再参考历史停站表。仅有时刻且到达早于出发时推定次日；跨时区航班请填写到达日期。筛选不会删除轨迹或改变勾选状态。</p><p>地图点击显示详情卡片；所有航班可点选，铁路同一对精确站名的去返程合计不超过 6 次可点选（一次往返计 2 次）。次数按当前导入的全部记录统计，不随筛选变化。超过 6 次仍显示轨迹，可从左侧列表查看。多 Sheet 可选择单个或全部；不会自动去重。空白行跳过，缺少起终点的记录保留并提示。公式读取文件中的缓存值，错误单元格视为空；本应用不执行公式。</p><p>中国铁路优先按日期和车次读取 RailLog 历史停站快照，截取起终站区间并约束 OSM 分段寻路；快照并非当日实际开行记录。路路通查询结果可经人工核对后填入途经站。没有可用时刻表时明确标记为 OSM 网络推算；有歧义的同名站结合承运方与起终站自动匹配。网络断开时不绘制直线替代。跨区域长线路可添加途经站分段查询。</p><p>地图：OSM / OpenFreeMap；地形阴影：Mapzen DEM。只显示城市、主要公路、铁路、水系和地形。表格在浏览器内处理；机场坐标从本站坐标库读取；默认将站名发送至 OpenRailwayMap 站点索引、车站坐标发送至 BRouter 的铁路模式；仅选择备用 Overpass 模式时发送铁路查询范围至 Overpass；启用历史时刻表时，车次号和快照版本发送至 RailLog。刷新后数据不保留，可导出 GeoJSON。</p>');
-async function openFile(file){if(!file||busy)return;if(!/\.xlsx?$/i.test(file.name))return tell('请选择 .xlsx 或 .xls 文件');try{if(!window.XLSX)throw Error('表格组件未加载，请检查网络');book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,cellNF:true});$('sheet').innerHTML='<option value="">请选择工作表…</option>'+(book.SheetNames.length>1?'<option value="*">全部 Sheet</option><option value="+">选择多个 Sheet…</option>':'')+book.SheetNames.map((s,i)=>`<option value="${i}">${esc(s)}</option>`).join('');$('sheetBox').hidden=false;if(book.SheetNames.length===1){$('sheet').value='0';parseSheets()}else{modal('<h2>选择要生成的工作表</h2><p>检测到 '+book.SheetNames.length+' 个 Sheet。可读取其中一个，或合并全部 Sheet 的行程。</p><select id="choose">'+$('sheet').innerHTML+'</select><p id="choiceError"></p><button class="primary" id="confirmSheet">读取所选数据</button>');$('confirmSheet').onclick=()=>{if(!$('choose').value){$('choiceError').textContent='请先选择一个 Sheet 或全部 Sheet';return}$('sheet').value=$('choose').value;$('dialog').close();if($('sheet').value==='+')chooseMultipleSheets();else parseSheets()}}}catch(e){tell('读取失败：'+e.message)}}
+async function openFile(file){if(!file||busy)return;if(!/\.xlsx?$/i.test(file.name))return tell('请选择 .xlsx 或 .xls 文件');try{if(!window.XLSX)throw Error('表格组件未加载，请检查网络');book=XLSX.read(await file.arrayBuffer(),{type:'array',cellDates:false,cellNF:true});$('sheet').innerHTML='<option value="">请选择工作表…</option>'+(book.SheetNames.length>1?'<option value="*">全部 Sheet</option><option value="+">选择多个 Sheet…</option>':'')+book.SheetNames.map((s,i)=>`<option value="${i}">${esc(s)}</option>`).join('');$('sheetBox').hidden=false;if(book.SheetNames.length===1){$('sheet').value='0';parseSheets()}else{modal('<h2>选择要生成的工作表</h2><p>检测到 '+book.SheetNames.length+' 个 Sheet。可读取其中一个，或合并全部 Sheet 的行程。</p><select id="choose">'+$('sheet').innerHTML+'</select><p id="choiceError" role="alert"></p><button class="primary" id="confirmSheet">读取所选数据</button>');$('confirmSheet').onclick=()=>{if(!$('choose').value){$('choiceError').textContent='请先选择一个 Sheet 或全部 Sheet';return}$('sheet').value=$('choose').value;$('dialog').close();if($('sheet').value==='+')chooseMultipleSheets();else parseSheets()}}}catch(e){tell('读取失败：'+e.message)}}
 $('file').onchange=e=>{openFile(e.target.files[0]);e.target.value=''};$('drop').ondragover=e=>e.preventDefault();$('drop').ondrop=e=>{e.preventDefault();openFile(e.dataTransfer.files[0])};$('sheet').onchange=()=>{$('sheet').value==='+'?chooseMultipleSheets():parseSheets()};
 function parseSheets(){if(busy||!book||!$('sheet').value)return;const names=$('sheet').value==='*'?book.SheetNames:$('sheet').value==='+'?book._selectedSheets:[book.SheetNames[Number($('sheet').value)]],notes=[],added=[];let nextId=trips.reduce((m,t)=>Math.max(m,t.id),-1)+1;failedFirst=false;selectedDay='';calendarMonth='';for(const name of names){let ws=book.Sheets[name],range=ws['!ref']?XLSX.utils.decode_range(ws['!ref']):null;if(!range){notes.push(name+'：空表');continue}let rows=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:'',blankrows:true}),hi=rows.slice(0,100).findIndex(r=>r.map(x=>String(x).trim()).includes('出发地')&&r.map(x=>String(x).trim()).includes('到达地'));if(hi<0){notes.push(name+'：未找到出发地/到达地表头');continue}let keys=rows[hi].map(x=>String(x).trim());for(let i=hi+1;i<rows.length;i++){let row=rows[i];if(String(row[keys.indexOf('出发地')]||'').trim()==='出发地'&&String(row[keys.indexOf('到达地')]||'').trim()==='到达地')continue;if(!row.some(x=>String(x).trim()))continue;let raw={};keys.forEach((k,j)=>{if(k)raw[k]=String(row[j]??'').trim().replace(/^#(DIV\/0!|VALUE!|N\/A|REF!|NAME\?|NUM!|NULL!)$/,'')});if(keys.every(k=>!raw[k]))continue;TripCalendar.normalize(raw);let from=raw['出发地']||'',to=raw['到达地']||'';const dateCol=keys.includes('出发日期')?keys.indexOf('出发日期'):keys.indexOf('日期');const dc=dateCol<0?null:ws[XLSX.utils.encode_cell({r:range.s.r+i,c:range.s.c+dateCol})];const time=TripData.date(raw,name,dc?{...dc,dateFormatted:XLSX.SSF.is_date(dc.z||'')}:null,!!book.Workbook?.WBProps?.date1904);added.push({id:nextId++,selected:true,time,raw,from,to,sheet:name,row:range.s.r+i+1,mode:TripCalendar.mode(raw,from,to),via:raw['途经站']||'',error:''});const t=added.at(-1),arrivalCol=keys.indexOf('到达日期');if(arrivalCol>=0){const ac=ws[XLSX.utils.encode_cell({r:range.s.r+i,c:range.s.c+arrivalCol})];if(ac)t.arrivalCell={...ac,dateFormatted:XLSX.SSF.is_date(ac.z||'')}}t.date1904=!!book.Workbook?.WBProps?.date1904;t.error=TripCalendar.validate(t).join('；')}}if(added.length){const merged=trips.concat(added);if(!TripStore.save(merged))return;trips=merged;$('filter').value='all';$('search').value=''}render();tell('已读取 '+names.length+' 个 Sheet，新增 '+added.length+' 条记录'+(notes.length?'；'+notes.join('；'):''));if(notes.length)modal('<h2>工作表读取结果</h2><p>已导入 '+added.length+' 条行程。</p><pre>'+esc(notes.join('\n'))+'</pre>')}
 async function overpass(q){if(cancel)throw Error('已停止');return Services.overpass(q,controller?.signal,message=>tell(message))}
@@ -849,16 +904,16 @@ async function generate(t){delete t.path;const invalid=TripCalendar.validate(t);
 async function run(targets,{retry=false}={}){
  if(busy)return;busy=true;cancel=false;controller=new AbortController();$('stop').hidden=false;for(const id of ['file','sheet','routing'])$(id).disabled=true;
  try{render();let painted=Date.now();const update=()=>{if(Date.now()-painted>(trips.length>100?5000:500)){render();painted=Date.now()}};
- const queue=[...targets].sort((a,b)=>(a.mode==='air'?0:1)-(b.mode==='air'?0:1));let next=0,finished=0;
- async function worker(){while(next<queue.length&&!cancel){const t=queue[next++];t.generationAttempted=true;t._forceRegenerate=retry;t.error='';t.status=retry?'正在重新生成…':'正在匹配…';tell('已处理 '+finished+' / '+targets.length+' · '+t.from+' → '+t.to);update();try{await generate(t)}catch(e){t.error=cancel?'已停止':e.message;if(e.candidates)t.candidates={name:e.station,items:e.candidates}}finally{delete t._forceRegenerate}finished++;update();if(!cancel)await new Promise(r=>setTimeout(r,0))}}
+ const queue=[...targets].sort((a,b)=>(a.mode==='air'?0:1)-(b.mode==='air'?0:1));let next=0,finished=0;if(typeof Dashboard!=='undefined')Dashboard.progress?.(0,targets.length);
+ async function worker(){while(next<queue.length&&!cancel){const t=queue[next++];t.generationAttempted=true;t._forceRegenerate=retry;t.error='';t.status=retry?'正在重新生成…':'正在匹配…';tell('已处理 '+finished+' / '+targets.length+' · '+t.from+' → '+t.to);update();try{await generate(t)}catch(e){t.error=cancel?'已停止':e.message;if(e.candidates)t.candidates={name:e.station,items:e.candidates}}finally{delete t._forceRegenerate}finished++;if(typeof Dashboard!=='undefined')Dashboard.progress?.(finished,targets.length);update();if(!cancel)await new Promise(r=>setTimeout(r,0))}}
  await Promise.all(Array.from({length:Math.min(typeof navigator!=='undefined'&&(navigator.hardwareConcurrency<=4||navigator.deviceMemory<=4)?1:2,queue.length)},()=>worker()));
  }
- finally{if(typeof Services!=='undefined')Services.release?.();if(typeof RailService!=='undefined')RailService.release?.();if(typeof Timetable!=='undefined')Timetable.release?.();if(typeof TimetableCache!=='undefined')TimetableCache.release?.();if(typeof LocalRouter!=='undefined')LocalRouter.release?.();if(typeof RailNetworkCache!=='undefined')RailNetworkCache.release?.();busy=false;failedFirst=true;$('stop').hidden=true;for(const id of ['file','sheet','routing'])$(id).disabled=false;render();$('list').scrollTop=0;$('list').scrollIntoView?.({block:'nearest'});fit();tell((cancel?'已停止；':'处理完成；')+trips.filter(t=>t.path).length+' 条已生成，'+trips.filter(t=>t.error).length+' 条待处理。点击记录可修正。')}
+ finally{if(typeof Services!=='undefined')Services.release?.();if(typeof RailService!=='undefined')RailService.release?.();if(typeof Timetable!=='undefined')Timetable.release?.();if(typeof TimetableCache!=='undefined')TimetableCache.release?.();if(typeof LocalRouter!=='undefined')LocalRouter.release?.();if(typeof RailNetworkCache!=='undefined')RailNetworkCache.release?.();busy=false;failedFirst=true;if(typeof Dashboard!=='undefined')Dashboard.progress?.(0,0);$('stop').hidden=true;for(const id of ['file','sheet','routing'])$(id).disabled=false;render();$('list').scrollTop=0;$('list').scrollIntoView?.({block:'nearest'});fit();tell((cancel?'已停止；':'处理完成；')+trips.filter(t=>t.path).length+' 条已生成，'+trips.filter(t=>t.error).length+' 条待处理。点击记录可修正。')}
 }
 function runScope(scope){if(busy)return;const targets=trips.filter(t=>scope==='all'||scope==='selected'&&t.selected!==false||t.mode===scope);if(!targets.length)return tell('该范围内没有行程');targets.forEach(t=>t.selected=true);render();const pending=targets.filter(t=>!t.path);if(!pending.length){fit();return tell('所选行程已有轨迹，已显示；取消勾选可隐藏')}return run(pending)}
 $('retryFailed').onclick=()=>{if(busy)return;const targets=failedTargets();if(!targets.length)return tell('没有需要重试的失败行程');return run(targets,{retry:true})};
 $('run').onclick=()=>runScope('all');$('runSelected').onclick=()=>runScope('selected');$('runRail').onclick=()=>runScope('rail');$('runAir').onclick=()=>runScope('air');$('stop').onclick=()=>{cancel=true;controller?.abort()};
-function showTrip(t){if(!t)return;fit(displayPaths().get(t.id)||[]);modal('<h2>'+esc(t.from)+' → '+esc(t.to)+'</h2><p>'+esc(t.time?.label||'日期未知')+' '+esc(t.time?.departure||'')+'</p><p>'+esc(t.time?.note||'')+'</p><p>'+esc(t.sheet)+' · 第 '+t.row+' 行</p><pre>'+esc(Object.entries(t.raw).map(([k,v])=>(k==='腐败率'?'每公里单价':k)+'：'+v).join('\n'))+'</pre><p>'+esc(t.routeBasis||'')+'</p><p>'+esc(t.timetable?.source||t.routingNote||'')+'</p><p>'+esc(t.timetable?.names.join(' → ')||'')+'</p><p class="bad">'+esc(t.error)+'</p><label>出发日期<input id="editDate" placeholder="2026-05-07" value="'+esc(t.time?.day!=null?t.time.label:t.raw['日期']||'')+'"></label><label>到达日期（可选）<input id="editArrivalDate" placeholder="跨时区或多日行程建议填写" value="'+esc(t.raw['到达日期']||'')+'"></label><label>车次 / 航班号<input id="editNumber" value="'+esc(t.raw['班次']||'')+'"></label><label>出发地<input id="editFrom" value="'+esc(t.from)+'"></label><label>到达地<input id="editTo" value="'+esc(t.to)+'"></label><label>出发时间<input id="editStart" value="'+esc(t.raw['出发时间']||'')+'"></label><label>到达时间<input id="editEnd" value="'+esc(t.raw['到达时间']||'')+'"></label><label>交通方式<select id="mode"><option value="rail">铁路</option><option value="air">飞行</option></select></label><label>人工途经站（可参考路路通核对，按顺序用 ; 分隔）<input id="via" value="'+esc(t.via)+'"></label>'+(t.candidates?'<label>选择 '+esc(t.candidates.name)+' 的位置<select id="candidate"><option value="">请选择…</option>'+t.candidates.items.map((c,i)=>'<option value="'+i+'">'+esc(c.label)+'</option>').join('')+'</select></label>':'')+'<label>出发地手动坐标（纬度,经度，可留空）<input id="fromXY" placeholder="31.1979,121.3363" value="'+esc(t.overrides?.[t.from]?.join(',')||'')+'"></label><label>到达地手动坐标（纬度,经度，可留空）<input id="toXY" value="'+esc(t.overrides?.[t.to]?.join(',')||'')+'"></label><p class="bad" id="editError"></p><button id="saveEdit">仅保存</button> <button class="primary" id="retry" '+(busy?'disabled':'')+'>保存并重新生成</button> <button id="deleteTrip" style="color:#ae3323;margin-top:10px">删除此行程</button>');$('mode').value=t.mode;const original=t;
+function showTrip(t){if(!t)return;fit(displayPaths().get(t.id)||[]);modal('<div class="trip-meta">'+(t.mode==='air'?'航空':'铁路')+' · '+esc(t.raw['班次']||'未填班次')+'</div><h2>'+esc(t.from)+' → '+esc(t.to)+'</h2><p>'+esc(t.time?.label||'日期未知')+' '+esc(t.time?.departure||'')+'</p><p>'+esc(t.time?.note||'')+'</p><p>'+esc(t.sheet)+' · 第 '+t.row+' 行</p><p class="bad" role="alert">'+esc(t.error)+'</p><details class="source-fields"><summary>原始字段与轨迹依据</summary><pre>'+esc(Object.entries(t.raw).map(([k,v])=>(k==='腐败率'?'每公里单价':k)+'：'+v).join('\n'))+'</pre><p>'+esc(t.routeBasis||'')+'</p><p>'+esc(t.timetable?.source||t.routingNote||'')+'</p><p>'+esc(t.timetable?.names.join(' → ')||'')+'</p></details><label>出发日期<input id="editDate" placeholder="2026-05-07" value="'+esc(t.time?.day!=null?t.time.label:t.raw['日期']||'')+'"></label><label>到达日期（可选）<input id="editArrivalDate" placeholder="跨时区或多日行程建议填写" value="'+esc(t.raw['到达日期']||'')+'"></label><label>车次 / 航班号<input id="editNumber" value="'+esc(t.raw['班次']||'')+'"></label><label>出发地<input id="editFrom" value="'+esc(t.from)+'"></label><label>到达地<input id="editTo" value="'+esc(t.to)+'"></label><label>出发时间<input id="editStart" value="'+esc(t.raw['出发时间']||'')+'"></label><label>到达时间<input id="editEnd" value="'+esc(t.raw['到达时间']||'')+'"></label><label>交通方式<select id="mode"><option value="rail">铁路</option><option value="air">飞行</option></select></label><label>人工途经站（可参考路路通核对，按顺序用 ; 分隔）<input id="via" value="'+esc(t.via)+'"></label>'+(t.candidates?'<label>选择 '+esc(t.candidates.name)+' 的位置<select id="candidate"><option value="">请选择…</option>'+t.candidates.items.map((c,i)=>'<option value="'+i+'">'+esc(c.label)+'</option>').join('')+'</select></label>':'')+'<label>出发地手动坐标（纬度,经度，可留空）<input id="fromXY" placeholder="31.1979,121.3363" value="'+esc(t.overrides?.[t.from]?.join(',')||'')+'"></label><label>到达地手动坐标（纬度,经度，可留空）<input id="toXY" value="'+esc(t.overrides?.[t.to]?.join(',')||'')+'"></label><p class="bad" id="editError" role="alert"></p><button id="saveEdit">仅保存</button> <button class="primary" id="retry" '+(busy?'disabled':'')+'>保存并重新生成</button> <button id="deleteTrip" style="color:#ae3323;margin-top:10px">删除此行程</button>');$('mode').value=t.mode;const original=t;
 $('deleteTrip').disabled=$('saveEdit').disabled=busy;
 $('deleteTrip').onclick=()=>{
  if(busy||!confirm('删除 '+original.from+' → '+original.to+' 这条行程？'))return;
@@ -936,11 +991,47 @@ const Dashboard=(()=>{
  const buttons=q=>Array.from(document.querySelectorAll(q));
  const views=buttons('.viewbar [data-view]'),filters=buttons('[data-filter]');
  const labels={overview:'行程概览',list:'行程列表',dates:'行程日历'};
- function sidebar(open){
+ const drawer=$('sidebar'),main=document.querySelector('main'),canvas=document.querySelector('.canvas');
+ const phone=matchMedia('(max-width:680px)');
+ let previousFocus;
+ function syncMap(){
+  canvas.inert=body.dataset.view==='list'||(body.dataset.view==='dates'&&phone.matches);
+  requestAnimationFrame(()=>map.resize());
+ }
+ function sidebar(open,focus=false){
+  const mobile=open&&narrow.matches;
+  if(mobile&&focus)previousFocus=document.activeElement;
   body.classList.toggle('sidebar-collapsed',!open);
   $('toggleSidebar').setAttribute('aria-expanded',String(open));
-  $('sidebar').inert=!open;
-  requestAnimationFrame(()=>map.resize());
+  main.inert=mobile;
+  drawer.inert=!open;
+  if(mobile){
+   drawer.setAttribute('role','dialog');drawer.setAttribute('aria-modal','true');
+  }else{
+   drawer.removeAttribute('aria-modal');drawer.removeAttribute('role');
+  }
+  if(focus){
+   const back=previousFocus?.getClientRects().length&&!previousFocus.disabled?previousFocus:$('toggleSidebar');
+   (open?$('fold'):back).focus();
+   if(!open)previousFocus=null;
+  }
+  syncMap();
+ }
+ let lastNotice=0;
+ function notify(message){
+  const text=String(message);
+  if(busy&&Date.now()-lastNotice<1200&&!/失败|停止|错误/.test(text))return;
+  lastNotice=Date.now();
+  $('status').textContent=text;
+  if(drawer.inert||body.classList.contains('wide'))$('announcer').textContent=text;
+ }
+ function progress(done,total){
+  const bar=$('progress');
+  bar.hidden=!total;
+  if(!total){lastNotice=0;return}
+  bar.max=total;bar.value=done;
+  if(!done)lastNotice=0;
+  notify('生成进度 '+done+' / '+total);
  }
  function view(name){
   body.dataset.view=name;
@@ -952,17 +1043,35 @@ const Dashboard=(()=>{
   if(name!=='overview')body.classList.remove('wide');
   filters.forEach(b=>b.classList.toggle('active',name==='list'&&$('filter').value===b.dataset.filter));
   $('wide').title=body.classList.contains('wide')?'退出全屏地图':'全屏地图';
-  if(narrow.matches)sidebar(false);
-  requestAnimationFrame(()=>map.resize());
+  $('wide').setAttribute('aria-label',$('wide').title);
+  $('wide').setAttribute('aria-pressed',String(body.classList.contains('wide')));
+  if(narrow.matches&&!drawer.inert){sidebar(false);views.find(b=>b.dataset.view===name).focus()}
+  syncMap();
  }
- function plot(id,values){
-  const peak=Math.max(1,...values);
+ // Plot up to 20 actual travel days in date order, with the exact values available on demand.
+ function plot(id,days,daily,k){
+  const button=$(id),label=['行程记录','已生成轨迹','表内累计里程'][k],unit=k===2?' km':' 段';
+  const dates=days.slice(-20);
+  const values=dates.map(day=>daily.get(day)[k]);
+  const peak=Math.max(0,...values);
+  button.hidden=dates.length<2||peak<=0;
+  if(button.hidden)return;
+  const summary=label+' · 最近 '+dates.length+' 个出行日，按出发日期从左到右排列。最高 '+Math.round(peak).toLocaleString('zh-CN')+unit;
+  button.title=summary+'。查看每日明细';
+  button.setAttribute('aria-haspopup','dialog');
+  button.dataset.caption='出行日';
+  const svg=button.querySelector('svg');
+  svg.setAttribute('viewBox','0 0 '+dates.length*6+' 28');
+  svg.setAttribute('preserveAspectRatio','xMaxYMid meet');
+  button.setAttribute('aria-label',button.title);
   let dots='';
-  for(let x=0;x<20;x++){
-   const v=values[x]||0,n=Math.ceil(v*5/peak);
-   for(let y=0;y<Math.max(1,n);y++)dots+='<circle cx="'+(3+x*6)+'" cy="'+(25-5*y)+'" r="1.45" fill="'+(n?'currentColor':'#d9d9df')+'"/>';
-  }
-  $(id).innerHTML=dots;
+  values.forEach((value,x)=>{
+   const n=Math.ceil(value*5/peak);
+   const cx=3+x*6;
+   for(let y=0;y<Math.max(1,n);y++)dots+='<circle cx="'+cx+'" cy="'+(25-5*y)+'" r="1.6" fill="'+(n?'currentColor':'#babac2')+'"/>';
+  });
+  svg.innerHTML=dots;
+  button.onclick=()=>modal('<h2>'+label+'</h2><p>'+summary+'。每列代表一个出行日，按当前筛选统计，不含日期未填的记录。</p><table class="daily"><thead><tr><th>出发日期</th><th>'+label+'</th></tr></thead><tbody>'+dates.map((day,i)=>'<tr><td>'+esc(day)+'</td><td>'+Math.round(values[i]).toLocaleString('zh-CN')+unit+'</td></tr>').join('')+'</tbody></table>');
  }
  function update(rows){
   const counts={all:trips.length,rail:0,air:0,error:0};
@@ -980,16 +1089,18 @@ const Dashboard=(()=>{
   }
   const days=[...daily.keys()].sort();
   $('range').textContent=selectedDay==='unknown'?'无日期行程':selectedDay||(days.length>1?days[0]+' — '+days.at(-1):days[0]||'全部日期');
+  $('range').hidden=!!selectedDay;
   $('dateFilter').hidden=!selectedDay;
   $('dateFilter').textContent=selectedDay==='unknown'?'无日期行程':selectedDay;
-  const groups=Array.from({length:3},()=>Array(20).fill(0));
-  days.forEach((day,i)=>daily.get(day).forEach((v,k)=>groups[k][Math.floor(i*20/days.length)]+=v));
-  ['total','done','distance'].forEach((id,i)=>plot('plot-'+id,groups[i]));
+  $('dateFilter').title='清除日期筛选';
+  $('dateFilter').setAttribute('aria-label','清除日期筛选 '+$('dateFilter').textContent);
+  ['total','done','distance'].forEach((id,i)=>plot('plot-'+id,days,daily,i));
   $('quick').disabled=busy||!trips.length;
  }
- $('toggleSidebar').onclick=()=>sidebar(true);
- $('fold').onclick=$('shade').onclick=()=>sidebar(false);
- $('quick').onclick=()=>{$('run').click();sidebar(true)};
+ $('dateFilter').onclick=()=>{selectedDay='';render();fit();views.find(b=>b.dataset.view===body.dataset.view).focus()};
+ $('toggleSidebar').onclick=()=>sidebar(true,true);
+ $('fold').onclick=$('shade').onclick=()=>sidebar(false,true);
+ $('quick').onclick=()=>{sidebar(true,true);$('run').click()};
  $('overview').onclick=()=>{view('overview');$('filter').value='all';$('search').value='';selectedDay='';render()};
  $('dates').onclick=()=>view('dates');
  filters.forEach(b=>b.onclick=()=>{view('list');$('filter').value=b.dataset.filter;$('search').value='';selectedDay='';render()});
@@ -1006,17 +1117,33 @@ const Dashboard=(()=>{
  $('emptyImport').onclick=()=>$('file').click();
  $('drop').onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();$('file').click()}};
  document.addEventListener('keydown',e=>{
-  if(e.key!=='Escape'||$('dialog').open)return;
-  $('wide').title=body.classList.contains('wide')?'退出全屏地图':'全屏地图';
-  if(narrow.matches)sidebar(false);
-  if(body.classList.contains('wide'))$('wide').click();
+  if($('dialog').open)return;
+  if(main.inert&&e.key==='Tab'){
+   const items=[...drawer.querySelectorAll('button:not(:disabled),summary,select:not(:disabled),a[href]')].filter(node=>node.getClientRects().length);
+   const first=items[0],last=items.at(-1);
+   if(!drawer.contains(document.activeElement)||document.activeElement===(e.shiftKey?first:last)){
+    e.preventDefault();(e.shiftKey?last:first).focus();
+   }
+  }
+  if(e.key!=='Escape')return;
+  if(main.inert)sidebar(false,true);
+  else if(body.classList.contains('wide'))$('wide').click();
  });
  narrow.addEventListener('change',()=>sidebar(!narrow.matches));
- if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>map.resize()).observe($('map'));
+ phone.addEventListener('change',syncMap);
+ if(typeof ResizeObserver!=='undefined'){
+  let resizeTimer;
+  new ResizeObserver(()=>{
+   map.resize();
+   clearTimeout(resizeTimer);
+   resizeTimer=setTimeout(()=>{if(!canvas.inert&&fittedBounds)fitToViewport(fittedBounds,0)},120);
+  }).observe($('map'));
+ }
+ map.on('movestart',event=>{if(event.originalEvent)fittedBounds=null});
  sidebar(!narrow.matches);
  view('overview');
  update([]);
- return {update};
+ return {update,notify,progress};
 })();
 
 ;
